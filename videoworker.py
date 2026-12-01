@@ -211,7 +211,7 @@ def track(frames, det, pose, seed=None, progress=None):
 
 
 # khớp Halpe26 -> chỉ số MediaPipe
-HALPE = {0: 0, 3: 7, 4: 8, 5: 11, 6: 12, 7: 13, 8: 14, 9: 15, 10: 16, 11: 23, 12: 24, 13: 25,
+HALPE = {0: 0, 1: 2, 2: 5, 3: 7, 4: 8, 5: 11, 6: 12, 7: 13, 8: 14, 9: 15, 10: 16, 11: 23, 12: 24, 13: 25,
          14: 26, 15: 27, 16: 28, 20: 31, 21: 32, 24: 29, 25: 30}
 MEAN = np.array([123.675, 116.28, 103.53], np.float32)
 STD = np.array([58.395, 57.12, 57.375], np.float32)
@@ -354,41 +354,122 @@ def to33(k, hands=None):
     return out
 
 
+def search(det, img):
+    """[ROI] mọi người thấy được. Hai người cùng khung, dò cả ảnh có khi chỉ ra một: dò thêm từng nửa."""
+    w = img.shape[1]
+    found = [r for _s, r in det.people(img)]
+    for x0, x1 in ((0, w // 2), (w - w // 2, w)):
+        for _s, r in det.people(img[:, x0:x1]):
+            r = (r[0] + x0,) + tuple(r[1:])
+            if all(abs(r[0] - q[0]) > 0.3 * max(r[2], q[2]) for q in found):
+                found.append(r)
+    return found
+
+
+class Wide:
+    """Máy dò cho video nhiều người: bám lại đúng người, không nhảy sang người dễ thấy hơn."""
+
+    def __init__(self, det):
+        self.det = det
+
+    def people(self, img):
+        return [(1.0, r) for r in search(self.det, img)]
+
+
 def two(det, frames):
-    """Vị trí (người chính, người thứ hai hoặc None) ở frame đầu tiên thấy người."""
+    """Vị trí (người chính, người thứ hai hoặc None)."""
+    seen = []
     for i in range(0, len(frames), max(1, len(frames) // 12)):
-        found = [r for _s, r in det.people(np.asarray(frames[i]))]
-        if not found:
-            continue
-        found.sort(key=lambda r: -r[2])
-        a = found[0]
-        rest = [b for b in found[1:] if b[2] > 0.6 * a[2] and abs(b[0] - a[0]) > 0.25 * a[2]]
-        return a, (rest[0] if rest else None)
-    return None, None
+        found = sorted(search(det, np.asarray(frames[i])), key=lambda r: -r[2])
+        if found:
+            a = found[0]
+            seen.append((a, next((b for b in found[1:] if b[2] > 0.5 * a[2] and abs(b[0] - a[0]) > 0.25 * a[2]), None)))
+    if not seen:
+        return None, None
+    # thoáng thấy một lần là bóng hoặc đồ vật, không phải góc quay thứ hai
+    both = [x for x in seen if x[1] is not None]
+    return both[0] if len(both) > 0.4 * len(seen) else (seen[0][0], None)
+
+
+def thumbs(frames, gy=18, gx=32):
+    """Ảnh xám thu nhỏ của mọi frame, 0..1."""
+    h, w = frames[0].shape[:2]
+    sy, sx = max(1, h // gy), max(1, w // gx)
+    gy, gx = h // sy, w // sx
+    return np.stack([np.asarray(f)[:gy * sy, :gx * sx].astype(np.float32).mean(2)
+                     .reshape(gy, sy, gx, sx).mean((1, 3)) / 255 for f in frames])
+
+
+def shots(T, k=None):
+    """Số thứ tự cảnh của mỗi frame, -1 là đang chuyển cảnh (mờ dần). `T`: thumbs, `k`: khớp Halpe.
+
+    Nhìn trên HÌNH: góc người đo từ 3D đổi đột ngột có khi chỉ là bộ nhận khớp nhầm.
+    """
+    n = len(T)
+    out = np.zeros(n, int)
+    if n < 3:
+        return out
+    mean = np.median(T, axis=(1, 2))
+    usual = float(np.median(mean))
+    fade = np.abs(mean - usual) > 0.06
+    i = 0
+    while i < n:                                    # sáng tối lệch ít là đèn / nền đổi, không phải mờ dần
+        j = i
+        while j < n and fade[j] == fade[i]:
+            j += 1
+        if fade[i] and (np.abs(mean[i:j] - usual).max() < 0.15 or j - i > 60):
+            fade[i:j] = False
+        i = j
+    d = np.abs(np.diff(T, axis=0)).mean((1, 2))
+    jump = np.zeros(n - 1)
+    if k is not None:
+        ok = (k[:, :, 2].mean(1) > LOST)
+        tall = max(float(np.median(np.ptp(k[ok][:, :, 1], axis=1))), 1.0) if ok.any() else 1.0
+        q = k[:, :, :2] - k[:, 11:13, :2].mean(1, keepdims=True)
+        jump = np.abs(np.diff(q, axis=0)).mean((1, 2)) / tall * (ok[1:] & ok[:-1])
+    near = lambda a, i: float(np.median(np.delete(a[max(0, i - 8):i + 9], min(i, 8))))
+    now = 0
+    for i in range(1, n):
+        a, b = d[i - 1], near(d, i - 1)
+        hard = a > max(0.1, 4 * b) or (a > max(0.02, 5 * b) and jump[i - 1] > max(0.05, 4 * near(jump, i - 1)))
+        if not fade[i] and (hard or fade[i - 1]):
+            now += 1
+        out[i] = now
+    out[fade] = -1
+    return out
 
 
 def recognize(frames, det, pose, body, seed=None, progress=None):
     n = len(frames)
-    say = lambda k, part: (lambda i, _n: progress(int(k * n + i * part), 4 * n)) if progress else None
     a, b = two(det, frames)
     if a is None:
         return dict(image=np.zeros((n, 33, 4), np.float32), world=np.zeros((n, 33, 3), np.float32),
-                    conf=np.zeros(n, np.float32))
-    seed = seed or a[:2]
-    k = unswap(follow(frames, det, body, seed, say(0, 1)))
-    image, world, conf = both_ways(frames, det, pose, seed,
-                                   progress and (lambda i, m: progress(n + int(i * n / m), 4 * n)))
-    seen = k[:, :, 2].mean(1)
-    none = conf <= 0
-    out = to33(k, None if none.all() else image)
-    if none.any() and not none.all():          # chiều sâu: nội suy chỗ BlazePose mất dấu
-        t, g = np.arange(n), np.nonzero(~none)[0]
-        world = np.stack([np.interp(t, g, c[g]) for c in world.reshape(n, -1).T], 1).reshape(n, 33, 3)
-    res = dict(image=out, world=world.astype(np.float32), conf=np.where(seen > 0, np.minimum(seen + 0.2, 1), 0))
-    if b is not None:
-        k2 = unswap(follow(frames, det, body, b[:2], say(2, 2)))
-        if (k2[:, :, 2].mean(1) > 0).mean() > 0.8:
-            res['image2'] = to33(k2)
+                    conf=np.zeros(n, np.float32), shot=np.zeros(n, int))
+    T = thumbs(frames)
+    many = b is not None
+    say = lambda k: (lambda i, m: progress(int((k + i / m) * n), (4 if many else 2) * n)) if progress else None
+    if many:
+        det = Wide(det)
+
+    def one(seed, k):
+        raw = follow(frames, det, body, seed, say(k))
+        image, world, conf = both_ways(frames, det, pose, seed, say(k + 1))
+        seen = raw[:, :, 2].mean(1)
+        none = conf <= 0
+        out = to33(unswap(raw), None if none.all() else image)
+        if none.any() and not none.all():          # chiều sâu: nội suy chỗ BlazePose mất dấu
+            t, g = np.arange(n), np.nonzero(~none)[0]
+            world = np.stack([np.interp(t, g, c[g]) for c in world.reshape(n, -1).T], 1).reshape(n, 33, 3)
+        return raw, out, world.astype(np.float32), seen
+
+    raw, image, world, seen = one(seed or a[:2], 0)
+    shot = shots(T, raw)
+    conf = np.where((seen > 0) & (shot >= 0), np.minimum(seen + 0.2, 1), 0)
+    res = dict(image=image, world=world, conf=conf, shot=shot)
+    if many:
+        _raw, image2, world2, seen2 = one(b[:2], 2)
+        if (seen2 > 0).mean() > 0.8:
+            res.update(image2=image2, world2=world2)
     return res
 
 

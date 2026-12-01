@@ -300,7 +300,7 @@ class Detect(Job):
         if self.proc.returncode or not os.path.isfile(self.out):
             raise RuntimeError("Bộ nhận khớp lỗi: " + (tail or ["?"])[-1])
         with np.load(self.out) as z:
-            self.result = {k: z[k] for k in ("image", "world", "conf", "image2") if k in z}
+            self.result = {k: z[k] for k in ("image", "world", "conf", "image2", "world2", "shot") if k in z}
 
 
 def detect_now(path, first, count, seed=None):

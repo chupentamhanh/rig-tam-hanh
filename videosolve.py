@@ -1,8 +1,8 @@
 """Khớp người lấy từ video -> tư thế rig -> block out.
 
 Hệ trục: khớp đổi về hệ Blender, nhân vật nhìn -Y, bên TRÁI nhân vật là +X. Người
-trong video quay mặt về máy thì ra đúng hướng đó; `heading` xoay cả người quanh
-trục đứng (máy quay ngang hông thì 90 độ).
+trong video quay mặt về máy thì ra đúng hướng đó. Góc máy của từng cảnh đo từ chính
+khớp (`heading_of`), nhân vật luôn nhìn -Y; `heading` chỉ để ép góc khi test.
 
 Chỉ lấy HƯỚNG của từng đoạn chi, độ dài lấy của rig: tỉ lệ nhân vật khác người mẫu
 thế nào cũng không co giãn. Chân ra IK (bàn chân + pole), tay ra FK.
@@ -18,7 +18,7 @@ import math
 import numpy as np
 from mathutils import Matrix, Quaternion, Vector
 
-from . import compat, rigdef
+from . import compat, rigdef, videohead as VH
 
 # chỉ số khớp MediaPipe
 NOSE, EAR_L, EAR_R = 0, 7, 8
@@ -28,8 +28,8 @@ HIP, KNEE, ANK = {'L': 23, 'R': 24}, {'L': 25, 'R': 26}, {'L': 27, 'R': 28}
 HEEL, TOE = {'L': 29, 'R': 30}, {'L': 31, 'R': 32}
 BODY = [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28]
 
-DEFAULTS = dict(heading=0.0, smooth=1.0, neutral='AUTO', neutral_frame=0, depth=1.0,
-                cycle=False, cycle_len=24, mirror=True, dual=True, scene_fps=24.0, move=True, jump=False, lock=True, hands=True, head=True, arms=True, legs=True)
+DEFAULTS = dict(heading=None, off=(), smooth=1.0, neutral='AUTO', neutral_frame=0, depth=1.0,
+                cycle=False, cycle_len=24, mirror=True, dual=True, scene_fps=24.0, move=True, jump=False, lock=True, hands=True, head=True, head_full=False, arms=True, legs=True)
 
 
 # ------------------------------------------------------------ dọn dữ liệu
@@ -113,13 +113,73 @@ def view_of(image, ok):
     return ('SIDE', look) if abs(wide) < 0.42 else (None, look)
 
 
-def guess_heading(track):
-    """Góc quay đoán được (độ) hoặc None: chéo thì không đoán."""
+def yaw_of(world):
+    """Hướng người quay trước máy (radian mỗi frame), từ đường vai + đường hông 3D."""
+    W = np.stack([world[..., 0], world[..., 2], -world[..., 1]], -1).astype(float)
+    x = unit(W[:, 11] - W[:, 12]) + unit(W[:, 23] - W[:, 24])
+    return np.arctan2(x[:, 1], x[:, 0])
+
+
+def heading_of(track):
+    """Góc máy (radian) của một cảnh: xoay người đi chừng ấy thì nhân vật nhìn -Y."""
     ok = track['conf'] > 0
-    if ok.sum() < 2:
-        return None
+    y = yaw_of(track['world'])[ok]
+    mean = math.atan2(np.sin(y).mean(), np.cos(y).mean())
+    h = -(mean + float(np.median((y - mean + math.pi) % (2 * math.pi) - math.pi)))
+    # nhìn nghiêng thì mũi và mũi chân trên ảnh nói chắc hơn 3D người quay về bên nào
     kind, look = view_of(track['image'], ok)
-    return {'FRONT': 0, 'BACK': 180, 'SIDE': -90 if look > 0 else 90}.get(kind)
+    if kind == 'SIDE' and math.sin(h) * look > 0.5:
+        h = -h
+    h = (h + math.pi) % (2 * math.pi) - math.pi
+    # 3D đo góc nghiêng hụt (90 ra 73-81): chạy ngang khung mà cỡ không đổi thì chắc là 90,
+    # vai trên ảnh hẹp và đã gần 90 thì cũng vậy
+    a = track['image'][ok][:, :, :2].astype(float)
+    tall = np.linalg.norm(a[:, [11, 12]].mean(1) - a[:, [23, 24]].mean(1), axis=1)
+    k = max(3, len(a) // 5)
+    size = np.median(tall[-k:]) / max(np.median(tall[:k]), 1e-6)
+    hip = a[:, [23, 24], 0].mean(1)
+    run = abs(np.median(hip[-k:]) - np.median(hip[:k])) / max(float(np.median(tall)), 1e-6)
+    if (run > 4 and 0.85 < size < 1.18 and 45 < abs(math.degrees(h)) < 135) or \
+            (kind == 'SIDE' and 75 < abs(math.degrees(h)) < 105):
+        h = math.copysign(math.pi / 2, h)
+    return h
+
+
+def part_of(track, a, b):
+    n = len(track['conf'])
+    return {k: v[a:b] if isinstance(v, np.ndarray) and v.ndim and len(v) == n else v for k, v in track.items()}
+
+
+def scenes(track):
+    """[(đầu, cuối)] các cảnh: chỗ cắt, chỗ chuyển mờ và chỗ người ra khỏi khung đều là ranh giới."""
+    ok = track['conf'] > 0
+    n = len(ok)
+    shot = np.asarray(track.get('shot', np.zeros(n, int)))
+    gap = max(8, int(0.4 * float(track.get('fps', 24.0))))
+    out, i = [], 0
+    while i < n:
+        j = i
+        while j < n and shot[j] == shot[i]:
+            j += 1
+        if shot[i] >= 0:
+            see = np.nonzero(ok[i:j])[0] + i
+            for s in np.split(see, np.nonzero(np.diff(see) > gap)[0] + 1):
+                if len(s) >= 8:
+                    out.append((int(s[0]), int(s[-1]) + 1))
+        i = j
+    return out
+
+
+def views_text(track):
+    """Tên góc quay của một cảnh, cho giao diện."""
+    two = pair(track)
+    if two:
+        return "hai góc: trước + bên %s" % ("phải" if two[2] > 0 else "trái")
+    d = int(round(math.degrees(heading_of(track))))
+    a, side = abs(d), "trái" if d > 0 else "phải"
+    name = ("trước mặt" if a < 20 else "chéo trước, bên " + side if a < 65 else "bên " + side if a < 115
+            else "chéo sau, bên " + side if a < 160 else "sau lưng")
+    return "%s (%d°)" % (name, a)
 
 
 def pair(track):
@@ -203,8 +263,8 @@ def mirrored(P, mid):
     return P[:, MIRROR] * (-1, 1, 1), mid * ((-1, 1, 1) if mid.shape[1] == 3 else (-1, 1))
 
 
-def fold(P, mid, N=48, mirror=True):
-    """Gộp mọi chu kỳ thành một vòng N bước. Trả về (P, mid, thông tin).
+def turn(P, mid, N=48):
+    """Gộp mọi chu kỳ của một cảnh thành một vòng N bước. Trả về (P, mid, thông tin).
 
     Sai số của bộ nhận khớp mỗi chu kỳ mỗi khác, lấy trung vị là triệt đi: đây là thứ
     thay cho việc sửa khớp từng frame.
@@ -223,6 +283,7 @@ def fold(P, mid, N=48, mirror=True):
         spans = [(j * T, (j + 1) * T) for j in range(k)]
     if not spans:
         raise ValueError("Đoạn này chưa đủ một chu kỳ trọn vẹn")
+    first = spans[0][0]
     amp = np.array([np.ptp(s[int(a):int(b) + 1]) for a, b in spans])
     spans = [x for x, a in zip(spans, amp) if a > 0.75 * np.median(amp)]
     A = np.concatenate([P.reshape(len(P), -1), mid], 1)
@@ -238,7 +299,53 @@ def fold(P, mid, N=48, mirror=True):
     err = np.sqrt(((L - base) ** 2).mean((1, 2)))
     keep = err <= 1.8 * np.median(err) + 1e-9
     base = np.median(L[keep], 0)
-    Q, m = base[:, :99].reshape(N, 33, 3), base[:, 99:]
+    T = float(np.median([b - a for a, b in spans]))
+    return base[:, :99].reshape(N, 33, 3), base[:, 99:], dict(count=int(keep.sum()), period=T, start=first)
+
+
+def spread_of(Q):
+    X = Q - 0.5 * (Q[:, 23:24] + Q[:, 24:25])
+    return (X - X.mean(0))[:, BODY]
+
+
+def merge(parts, N, fps=24.0):
+    """Gộp vòng của các cảnh quay cùng một động tác. Trả về (P, mid, thông tin, [(cảnh, vòng)]).
+
+    Mỗi góc máy chỉ đo chắc hai chiều nằm trên ảnh: cảnh nghiêng góp chiều trước sau,
+    cảnh chính diện góp chiều ngang. Cảnh không giống (động tác khác) thì không gộp.
+    """
+    got, error = [], None
+    for p in parts:
+        try:
+            got.append((p,) + turn(p['P'], p['mid'], N))
+        except ValueError as e:
+            error = e
+    if not got:
+        raise error
+    got.sort(key=lambda g: -g[3]['count'] * g[3]['period'])
+    base = got[0]
+    X = spread_of(base[1])
+    use = [(base[0], base[1], base[3], 0)]
+    for g in got[1:]:
+        Y = spread_of(g[1])
+        r = [float((X * np.roll(Y, -s, 0)).sum()) for s in range(N)]
+        s = int(np.argmax(r))
+        if r[s] > 0.8 * math.sqrt(float((X * X).sum() * (Y * Y).sum())) and \
+                abs(g[3]['period'] / base[3]['period'] - 1) < 0.25:
+            use.append((g[0], g[1], g[3], s))
+    Q, total = np.zeros_like(base[1]), np.zeros(3)
+    for p, q, info, s in use:
+        c, d = math.cos(p['heading']) ** 2, math.sin(p['heading']) ** 2
+        w = (np.ones(3) if p['dual'] else np.array([c + 0.1, d + 0.1, 1.0])) * info['count']
+        hip = 0.5 * (q[:, 23:24] + q[:, 24:25])
+        Q += np.roll(q - hip, -s, 0) * w
+        total += w
+    info = dict(base[3], count=sum(u[2]['count'] for u in use))
+    return Q / total, base[2], info, [(u[0], dict(u[2], start=u[2]['start'] + u[3] * u[2]['period'] / N)) for u in use]
+
+
+def finish(Q, m, info, N=48, mirror=True):
+    """Cân hai bên, làm mượt theo vòng, đặt frame đầu. Trả về (P, mid, thông tin, số bước đã dời)."""
     # đi / chạy: nửa vòng sau là ảnh gương của nửa vòng đầu
     same, m2 = mirrored(Q, m)
     same, m2 = np.roll(same, -N // 2, 0), np.roll(m2, -N // 2, 0)
@@ -252,11 +359,12 @@ def fold(P, mid, N=48, mirror=True):
     F = np.fft.rfft(np.concatenate([Q.reshape(N, -1), m], 1), axis=0)
     F[9:] = 0
     A = np.fft.irfft(F, N, axis=0)
+    shift = 0
     if gait:
         w = A[:, :99].reshape(N, 33, 3)
-        A = np.roll(A, -int(np.argmin(w[:, 27, 1] - w[:, 28, 1])), 0)
-    return A[:, :99].reshape(N, 33, 3), A[:, 99:], dict(
-        count=int(keep.sum()), period=float(np.median([b - a for a, b in spans])), gait=gait, same=r)
+        shift = int(np.argmin(w[:, 27, 1] - w[:, 28, 1]))
+        A = np.roll(A, -shift, 0)
+    return A[:, :99].reshape(N, 33, 3), A[:, 99:], dict(info, gait=gait, same=r), shift
 
 
 def frame_of(x, up):
@@ -385,32 +493,34 @@ def solve(track, rig, st=None):
     chính, contact {bên: (n,) bool}, neutral, P (khớp đã chuẩn).
     """
     st = dict(DEFAULTS, **(st or {}))
-    views = pair(track) if st['dual'] else None
-    P, mid = joints_dual(track, st, views) if views else joints(track, st)
-    if views:
-        st['heading'] = 0.0
-    n = len(P)
-    ref = None
-    if views and st['neutral'] != 'FRAME':
-        ref = find_neutral(P) if st['neutral'] == 'AUTO' else None
-    elif st['neutral'] == 'AUTO':
-        ref = find_neutral(P if not st['heading'] else P @ rotz(-st['heading']).T)
-    elif st['neutral'] == 'FRAME':
-        ref = min(max(int(st['neutral_frame']), 0), n - 1)
-    if ref is not None and not views:
-        P = calibrate(P, ref, st['heading'])
-    found, loop = ref, None
+    parts = prepare(track, st)
+    found = next((p['ref'] for p in parts if p['ref'] is not None), None)
+    frames = np.concatenate([np.arange(*p['span']) for p in parts])
+    views, loop, acts = all(p['dual'] for p in parts), None, None
+    faced = all(p['H'] is not None for p in parts)
     if st['cycle']:
-        P, mid, loop = fold(P, mid, LOOP, st['mirror'])
+        P, mid, loop, used = merge(parts, LOOP)
+        P, mid, loop, shift = finish(P, mid, loop, LOOP, st['mirror'])
+        loop['scenes'] = len(used)
+        faced = all(p['H'] is not None for p, _i in used)
+        if faced and st['head_full']:
+            acts = _acting(used, shift)
         # ba vòng liền nhau rồi lấy vòng giữa: chỗ nối không bị lệch vì làm mượt
-        P, mid, ref = np.tile(P, (3, 1, 1)), np.tile(mid, (3, 1)), None
-        n = len(P)
+        P, mid = np.tile(P, (3, 1, 1)), np.tile(mid, (3, 1))
         if st['cycle_len'] > 0:
             length = float(st['cycle_len'])
         else:
             length = loop['period'] / max(float(track.get('fps', 24.0)), 1.0) * st['scene_fps']
         track = dict(track, fps=LOOP / max(length, 1.0) * st['scene_fps'])
         st['smooth'] = 0.0
+    else:
+        P = np.concatenate([p['P'] for p in parts])
+        mid, at = [], np.zeros(3)
+        for p in parts:                               # cảnh sau đi tiếp từ chỗ cảnh trước dừng
+            mid.append(p['mid'] + (at - p['mid'][0]) * (1, 0, 1))
+            at = mid[-1][-1]
+        mid = np.concatenate(mid)
+    n = len(P)
     R = Rest(rig)
     trunk, neck, head = spine_chain(rig)
     hip_mid = 0.5 * (P[:, 23] + P[:, 24])
@@ -423,25 +533,20 @@ def solve(track, rig, st=None):
     for k, name in enumerate(trunk):
         t = (k + 1) / len(trunk)
         rot[name] = np.stack([slerp(pelvis[f], chest[f], t) for f in range(n)])
-    if st['head'] and head:
-        ear = P[:, EAR_L] - P[:, EAR_R]
-        look = P[:, NOSE] - 0.5 * (P[:, EAR_L] + P[:, EAR_R])
-        H = frame_of(ear, np.cross(-look, unit(ear)))      # z = trên đầu
-        rel = np.einsum('nji,njk->nik', chest, H)
-        base = rel[ref] if ref is not None else _mean_rot(rel)
-        H = np.einsum('nij,njk,kl->nil', chest, rel, base.T)
-        for k, name in enumerate(neck):
-            rot[name] = np.stack([slerp(chest[f], H[f], 0.45 * (k + 1) / len(neck)) for f in range(n)])
-        rot[head] = np.stack([slerp(chest[f], H[f], 0.9) for f in range(n)])
+    if faced and head:
+        _head(rot, chest, VH.take(P), neck, head)
     marks = [unit(up)]
+    if faced:
+        face = VH.take(P)
+        marks += [0.3 * R.leg * face[:, :, 0], 0.3 * R.leg * face[:, :, 1]]
     if st['arms']:
         for s in 'LR':
             limb = R.limbs.get(('ARM', s))
             if limb is not None:
                 _arm(R, limb, P, chest, st, rot, marks)
     out = dict(rot=rot, neutral=found, P=P, foot={}, pole={}, contact={}, track=track,
-               dual=bool(views), loop=loop)
-    st['feet'] = bool(views) or abs(math.sin(st['heading'])) > 0.8
+               dual=views, loop=loop, frames=frames, scenes=[p['span'] for p in parts])
+    st['feet'] = all(p['dual'] or abs(math.sin(p['heading'])) > 0.8 for p in parts)
     _legs(R, P, mid, pelvis, st, out, marks)
     out['joint'] = np.concatenate(marks, 1)
     if loop:
@@ -450,12 +555,109 @@ def solve(track, rig, st=None):
             out[k] = {a: b[cut] for a, b in out[k].items()}
         for k in ('P', 'hips', 'joint'):
             out[k] = out[k][cut]
+        if acts is not None and head:
+            _unroll(out, acts, chest[cut], neck, head)
     return out
 
 
-def _mean_rot(M):
-    u, _s, vt = np.linalg.svd(M.mean(0))
-    return u @ np.diag([1, 1, np.linalg.det(u @ vt)]) @ vt
+def prepare(track, st):
+    """[cảnh] đã dựng khớp 3D, mỗi cảnh theo góc máy của chính nó.
+
+    Mỗi cảnh: P, mid (n,3: ngang, cao, sâu), H (hướng đầu hoặc None), span, ref, dual, heading.
+    """
+    st = dict(DEFAULTS, **st)
+    spans = scenes(track)
+    if not spans:
+        raise ValueError("Không nhận được người trong đoạn video này")
+    spans = [s for i, s in enumerate(spans) if i not in st['off']] or spans
+    out = []
+    for a, b in spans:
+        t = part_of(track, a, b)
+        views = pair(t) if st['dual'] else None
+        so = dict(st, heading=0.0 if views else heading_of(t) if st['heading'] is None else st['heading'])
+        h = so['heading']
+        P, mid = joints_dual(t, so, views) if views else joints(t, so)
+        ref = None
+        if st['neutral'] == 'AUTO':
+            ref = find_neutral(P if views else P @ rotz(-h).T)
+        elif st['neutral'] == 'FRAME' and a <= st['neutral_frame'] < b:
+            ref = int(st['neutral_frame']) - a
+        if ref is not None and not views:
+            P = calibrate(P, ref, h)
+        if mid.shape[1] == 2:
+            mid = np.stack([mid[:, 0] * math.cos(h), mid[:, 1], mid[:, 0] * math.sin(h)], 1)
+        H = VH.frames(t, so, views, gauss, fill) if st['head'] else None
+        if H is not None:
+            P = VH.put(P, H)
+        out.append(dict(P=P, mid=mid, H=H, span=(a, b), ref=None if ref is None else ref + a,
+                        dual=bool(views), heading=h, ok=t['conf'] > 0, views=views))
+    return out
+
+
+def cycle_of(track, st):
+    """(cảnh nên dùng để gộp chu kỳ, đầu có diễn bao nhiêu độ), None nếu không có gì lặp lại."""
+    parts = prepare(track, st)
+    try:
+        _Q, _m, _i, used = merge(parts, LOOP)
+    except ValueError:
+        return None
+    busy = 0.0
+    for p, i in used:
+        # một hai bước thì không phân biệt được diễn xuất với sai số
+        if p['H'] is not None and p['ok'].sum() > 4 * i['period']:
+            rel = VH.acting(body_frame(p['P']), p['H'], i['period'], gauss)[p['ok']]
+            busy = max(busy, VH.busy(rel, i['period'], gauss))
+    return [p['span'] for p, _i in used], busy
+
+
+def body_frame(P):
+    up = 0.5 * (P[:, 11] + P[:, 12]) - 0.5 * (P[:, 23] + P[:, 24])
+    return frame_of(P[:, 11] - P[:, 12], up)
+
+
+def _head(rot, chest, H, neck, head):
+    """Cổ chia một phần, đầu tới đúng hướng đo được."""
+    for k, name in enumerate(neck):
+        rot[name] = np.stack([slerp(c, h, 0.45 * (k + 1) / len(neck)) for c, h in zip(chest, H)])
+    rot[head] = H
+
+
+def _acting(used, shift):
+    """Diễn xuất của đầu trải trên các vòng liền nhau, hết cảnh này tới cảnh kia. None nếu chưa đủ hai vòng."""
+    out = []
+    for p, info in used:
+        T, seen = info['period'], np.nonzero(p['ok'])[0]
+        rel = VH.acting(body_frame(p['P']), p['H'], T, gauss)
+        a = (info['start'] + shift * T / LOOP - seen[0]) % T + seen[0]
+        m = int((seen[-1] - a) // T)
+        if m < 1:
+            continue
+        at = a + np.arange(m * LOOP) * T / LOOP
+        out.append(np.stack([np.interp(at, np.arange(len(rel)), c) for c in rel.reshape(len(rel), -1).T], 1))
+    m = sum(len(q) for q in out) // LOOP
+    if m < 2:
+        return None
+    q = np.concatenate(out + [out[0][:1]])
+    # nửa vòng cuối trở về hướng lúc đầu, để cả đoạn lặp được
+    w = np.clip((np.arange(len(q)) - (m - 0.5) * LOOP) / (0.5 * LOOP), 0, 1)[:, None]
+    w = w * w * (3 - 2 * w)
+    q = q * (1 - w) + q[0] * w
+    return VH.rotation(q.reshape(-1, 3, 3))
+
+
+def _unroll(out, rel, chest, neck, head):
+    """Thân người lặp một vòng nhiều lần, đầu diễn theo video."""
+    m = (len(rel) - 1) // LOOP
+    tile = lambda a: np.concatenate([a[:LOOP]] * m + [a[LOOP:LOOP + 1]])
+    for k in ('rot', 'foot', 'pole', 'contact'):
+        out[k] = {a: tile(b) for a, b in out[k].items()}
+    for k in ('P', 'hips', 'joint'):
+        out[k] = tile(out[k])
+    mean = VH.rotation(chest[:LOOP].mean(0))
+    _head(out['rot'], tile(chest), np.einsum('ij,njk->nik', mean, rel), neck, head)
+    out['loop'] = dict(out['loop'], turns=m)
+
+
 
 
 def _arm(R, limb, P, chest, st, rot, marks):
@@ -532,10 +734,7 @@ def _legs(R, P, mid, pelvis, st, out, marks):
     xy = np.zeros((n, 2))
     if st['move']:
         dx = (mid[:, 0] - mid[0, 0]) * k_leg
-        h = st['heading']
-        xy = np.stack([dx * math.cos(h), dx * math.sin(h)], 1)
-        if mid.shape[1] == 3:
-            xy[:, 1] = (mid[:, 2] - mid[0, 2]) * k_leg
+        xy = np.stack([dx, (mid[:, 2] - mid[0, 2]) * k_leg], 1)
         if out['loop']:
             xy -= xy[:LOOP].mean(0)
     hips = np.c_[xy + hip0[:2], z]
@@ -659,10 +858,10 @@ def key_frames(sol, count=0, tolerance=0.12, gap=3):
     n = len(X)
     if sol['loop'] and sol['loop']['gait'] and (count or 8) % 2 == 0:
         # đi / chạy: chạm, trùng, qua, lên -- chia đều vòng bước
-        k = count or 8
+        k = (count or 8) * sol['loop'].get('turns', 1)
         return [int(round(i * (n - 1) / k)) for i in range(k + 1)]
-    if sol['loop'] and count:
-        count += 1
+    if sol['loop'] and (count or sol['loop'].get('turns')):
+        count = (count or 8) * sol['loop'].get('turns', 1) + 1
     if n <= 2:
         return list(range(n))
     X = X.reshape(n, -1, 3)

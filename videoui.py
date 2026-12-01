@@ -21,14 +21,16 @@ from . import rigdef, ui, videopose as VP, videosolve as VS
 TEXT = "RTH_Video"
 REF = "Video_Ref"
 _run = {'job': None, 'text': "", 'fraction': 0.0}
-_cache = {'key': None, 'track': None}
+_cache = {'key': None, 'track': None, 'views': None}
 
 
 # ------------------------------------------------------------ lưu / đọc
 
 def save_track(track, first, path):
     buf = io.BytesIO()
-    more = {'image2': track['image2'].astype(np.float32)} if track.get('image2') is not None else {}
+    more = {k: track[k].astype(np.float32) for k in ('image2', 'world2') if track.get(k) is not None}
+    if track.get('shot') is not None:
+        more['shot'] = np.asarray(track['shot'], np.int16)
     np.savez(buf, **more, image=track['image'].astype(np.float32), world=track['world'].astype(np.float32),
              conf=track['conf'].astype(np.float32), fps=float(track['fps']), first=int(first))
     raw = base64.b64encode(zlib.compress(buf.getvalue(), 6)).decode("ascii")
@@ -37,7 +39,7 @@ def save_track(track, first, path):
     t.write("# Khớp người nhận từ video (Rig Tẩm Hành). Không sửa tay.\n# %s\n" % path)
     t.write("\n".join(raw[i:i + 120] for i in range(0, len(raw), 120)))
     t.use_fake_user = True
-    for k in ("rth_fix", "rth_keys"):
+    for k in ("rth_fix", "rth_keys", "rth_off"):
         if k in t:
             del t[k]
     _cache['key'] = None
@@ -52,11 +54,11 @@ def load_track():
     if _cache['key'] != key:
         try:
             with np.load(io.BytesIO(zlib.decompress(base64.b64decode(body)))) as z:
-                tr = {k: z[k] for k in ('image', 'world', 'conf', 'image2') if k in z}
+                tr = {k: z[k] for k in ('image', 'world', 'conf', 'image2', 'world2', 'shot') if k in z}
                 tr['fps'], tr['first'] = float(z['fps']), int(z['first'])
         except Exception:
             tr = None
-        _cache.update(key=key, track=tr)
+        _cache.update(key=key, track=tr, views=None)
     return _cache['track']
 
 
@@ -70,16 +72,34 @@ def set_keys(ks):
     bpy.data.texts[TEXT]["rth_keys"] = ",".join(str(k) for k in sorted(set(ks)))
 
 
+def scene_list(track):
+    """[(đầu, cuối, tên góc quay)]; nhớ lại vì khung vẽ gọi liên tục."""
+    if track is not _cache['track'] or _cache['views'] is None:
+        out = [(a, b, VS.views_text(VS.part_of(track, a, b))) for a, b in VS.scenes(track)]
+        if track is not _cache['track']:
+            return out
+        _cache['views'] = out
+    return _cache['views']
+
+
+def off():
+    """Các cảnh bị bỏ (số thứ tự)."""
+    t = bpy.data.texts.get(TEXT)
+    raw = str(t["rth_off"]) if t is not None and "rth_off" in t else ""
+    return [int(x) for x in raw.split(",") if x]
+
+
+def set_off(ids):
+    bpy.data.texts[TEXT]["rth_off"] = ",".join(str(i) for i in sorted(set(ids)))
+
+
+def spans(track):
+    """[(đầu, cuối)] các cảnh đang dùng."""
+    out, bad = [x[:2] for x in scene_list(track)], off()
+    return [s for i, s in enumerate(out) if i not in bad] or out
+
+
 # ------------------------------------------------------------ cài đặt
-
-VIEWS = (('0', "Trước mặt", "Người quay mặt về máy"),
-         ('45', "Chéo trái người", "Máy nằm chếch về bên TRÁI của người"),
-         ('-45', "Chéo phải người", "Máy nằm chếch về bên PHẢI của người"),
-         ('90', "Bên trái người", "Máy nhìn vào sườn TRÁI của người"),
-         ('-90', "Bên phải người", "Máy nhìn vào sườn PHẢI của người"),
-         ('180', "Sau lưng", "Máy quay từ sau lưng"),
-         ('ANGLE', "Tự đặt góc", ""))
-
 
 class SRP_VideoSettings(bpy.types.PropertyGroup):
     def _opened(self, context):
@@ -100,9 +120,6 @@ class SRP_VideoSettings(bpy.types.PropertyGroup):
     info: StringProperty()
     first: IntProperty(name="Từ", default=1, min=1, description="Frame đầu của đoạn cần lấy")
     last: IntProperty(name="Đến", default=120, min=1, description="Frame cuối của đoạn cần lấy")
-    view: EnumProperty(name="Góc quay", items=VIEWS, default='0')
-    angle: FloatProperty(name="Góc", subtype='ANGLE', default=0.0,
-                         description="Máy quay lệch về bên trái người bao nhiêu độ")
     neutral: EnumProperty(name="Chuẩn", default='AUTO', items=(
         ('AUTO', "Tự tìm lúc đứng thẳng", "Bù sai số ngả người / khuỵu gối của bộ nhận khớp"),
         ('FRAME', "Frame chỉ định", "Frame của video lúc người đứng thẳng"),
@@ -129,6 +146,9 @@ class SRP_VideoSettings(bpy.types.PropertyGroup):
     arms: BoolProperty(name="Tay", default=True)
     hands: BoolProperty(name="Bàn tay", default=True)
     head: BoolProperty(name="Đầu", default=True)
+    head_full: BoolProperty(name="Đầu diễn theo video", default=False,
+                            description="Gộp chu kỳ chỉ giữ cái gì lặp lại, ngoái nhìn một lần là mất. Bật: thân "
+                                        "vẫn là một vòng, lặp đủ số bước của đoạn video, riêng đầu diễn đúng như video")
     auto_count: BoolProperty(name="Tự chọn số pose", default=True)
     count: IntProperty(name="Số pose", default=8, min=2, max=200)
     tolerance: FloatProperty(name="Độ thưa", default=0.12, min=0.02, max=0.6,
@@ -139,16 +159,13 @@ class SRP_VideoSettings(bpy.types.PropertyGroup):
     loop: BoolProperty(name="Khép vòng", default=False, description="Pose cuối chép pose đầu")
 
 
-def heading(st):
-    return st.angle if st.view == 'ANGLE' else math.radians(float(st.view))
-
-
 def options(st, track):
-    return dict(heading=heading(st), smooth=st.smooth, neutral=st.neutral,
+    return dict(off=tuple(off()), smooth=st.smooth, neutral=st.neutral,
                 neutral_frame=st.neutral_frame - track['first'], depth=st.depth, move=st.move,
                 jump=st.jump, lock=st.lock, dual=st.dual, cycle=st.cycle,
                 cycle_len=st.cycle_len, mirror=st.mirror,
-                scene_fps=bpy.context.scene.render.fps / bpy.context.scene.render.fps_base, arms=st.arms, hands=st.hands, head=st.head)
+                scene_fps=bpy.context.scene.render.fps / bpy.context.scene.render.fps_base, arms=st.arms, hands=st.hands,
+                head=st.head, head_full=st.head_full)
 
 
 def solved(context, rig):
@@ -159,15 +176,21 @@ def solved(context, rig):
 
 
 def scene_frame(context, track, i):
-    st, r = context.scene.srp_video, context.scene.render
-    return VS.frame_time(i, track['fps'], r.fps / r.fps_base, st.start)
+    """Frame trên timeline của frame video thứ i (chỉ số trong đoạn), None nếu cảnh đó không dùng."""
+    st, r, k = context.scene.srp_video, context.scene.render, 0
+    for a, b in spans(track):
+        if a <= i < b:
+            return VS.frame_time(k + i - a, track['fps'], r.fps / r.fps_base, st.start)
+        k += b - a
+    return None
 
 
 def track_index(context, track):
     """Frame video đang đứng trên timeline (chỉ số trong đoạn)."""
     st, r = context.scene.srp_video, context.scene.render
-    i = (context.scene.frame_current - st.start) * track['fps'] / (r.fps / r.fps_base)
-    return min(max(int(round(i)), 0), len(track['conf']) - 1)
+    i = int(round((context.scene.frame_current - st.start) * track['fps'] / (r.fps / r.fps_base)))
+    used = np.concatenate([np.arange(a, b) for a, b in spans(track)] or [np.arange(len(track['conf']))])
+    return int(used[min(max(i, 0), len(used) - 1)])
 
 
 # ------------------------------------------------------------ toán tử nền
@@ -282,18 +305,18 @@ class SRP_OT_video_detect(_Modal, bpy.types.Operator):
         save_track(result, st.first, path)
         n = len(result['conf'])
         self.report({'WARNING'} if seen < 0.8 * n else {'INFO'}, "Nhận khớp %d/%d frame" % (seen, n))
-        side = VS.guess_heading(result)
-        # chéo 45 độ trông gần như góc trước: chỉ sửa khi người dùng đang để góc nghiêng
-        if side in (90, -90) or (side is not None and st.view in ('90', '-90')):
-            st.view = str(side)
-        st.cycle = False
+        st.cycle = st.head_full = False
+        every = VS.scenes(result)
         try:
-            opt = dict(VS.DEFAULTS, heading=heading(st))
-            views = VS.pair(result)
-            P = VS.joints_dual(result, opt, views)[0] if views else VS.joints(result, opt)[0]
-            st.cycle = VS.period(P) is not None
+            got = VS.cycle_of(result, dict(smooth=st.smooth, neutral='OFF'))
+            if got is not None:
+                st.cycle, st.head_full = True, got[1] > 25
+                set_off([i for i, s in enumerate(every) if s not in got[0]])
         except ValueError:
             pass
+        names = [x[2] for x in scene_list(load_track())]
+        if names:
+            self.report({'INFO'}, "%d cảnh — %s" % (len(names), "; ".join(names)))
         rig = rigdef.active_rig(context)
         if rig is not None and not st.cycle:
             bpy.ops.srp.video_keys()
@@ -404,12 +427,38 @@ class SRP_OT_video_keys(bpy.types.Operator):
             self.report({'ERROR'}, str(error))
             return {'CANCELLED'}
         ks = VS.key_frames(sol, 0 if st.auto_count else st.count, st.tolerance)
+        ks = [int(sol['frames'][k]) for k in ks]
         set_keys(ks)
         note = ""
         if st.neutral == 'AUTO':
             note = (" | không thấy lúc đứng thẳng, chưa chuẩn được" if sol['neutral'] is None else
                     " | chuẩn theo frame %d" % (sol['neutral'] + load_track()['first']))
         self.report({'INFO'}, "%d pose chính%s" % (len(ks), note))
+        return {'FINISHED'}
+
+
+class SRP_OT_video_scene(bpy.types.Operator):
+    """Dùng / bỏ cảnh này của video"""
+    bl_idname = "srp.video_scene"
+    bl_label = "Dùng cảnh này"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    index: IntProperty()
+
+    @classmethod
+    def poll(cls, context):
+        return TEXT in bpy.data.texts
+
+    def execute(self, context):
+        track = load_track()
+        if track is None:
+            return {'CANCELLED'}
+        bad = set(off()) ^ {self.index}
+        if len(bad) >= len(scene_list(track)):
+            self.report({'WARNING'}, "Phải để lại ít nhất một cảnh")
+            return {'CANCELLED'}
+        set_off(bad)
+        set_keys([])
         return {'FINISHED'}
 
 
@@ -453,7 +502,8 @@ class SRP_OT_video_jump(bpy.types.Operator):
 
     def execute(self, context):
         track = load_track()
-        ts = [int(round(scene_frame(context, track, k))) for k in keys()]
+        ts = [scene_frame(context, track, k) for k in keys()]
+        ts = [int(round(t)) for t in ts if t is not None]
         now = context.scene.frame_current
         ts = [t for t in ts if t > now] if self.step > 0 else [t for t in reversed(ts) if t < now]
         if ts:
@@ -494,20 +544,23 @@ class SRP_OT_video_build(bpy.types.Operator):
             fps = context.scene.render.fps / context.scene.render.fps_base
             size = max(1, int(round(VS.frame_time(n - 1, sol['track']['fps'], fps, 0))))
             count = 8 if st.auto_count else st.count
+            one = max(1, size // sol['loop'].get('turns', 1))
             ks = ([int(round(i * (n - 1) / size)) for i in range(size + 1)] if self.every and size < n else
-                  list(range(n)) if self.every else VS.key_frames(sol, min(count, size)))
+                  list(range(n)) if self.every else VS.key_frames(sol, min(count, one)))
         else:
-            ks = list(range(n)) if self.every else [k for k in keys() if k < n] or VS.key_frames(
+            at = {int(f): i for i, f in enumerate(sol['frames'])}
+            ks = list(range(n)) if self.every else [at[k] for k in keys() if k in at] or VS.key_frames(
                 sol, 0 if st.auto_count else st.count, st.tolerance)
         if not self.every and not sol['loop'] and not keys():
-            set_keys(ks)
+            set_keys([int(sol['frames'][k]) for k in ks])
         act, times = VS.write(context, rig, sol, ks, name, st.start,
                               'CONSTANT' if st.stepped else 'BEZIER', st.loop or bool(sol['loop']))
         act["rth_video"] = True
         context.scene.frame_set(times[0])
         self.report({'INFO'}, "%s: %d pose, frame %d–%d trên %s"
                     % (act.name, len(times), times[0], times[-1], rig.name)
-                    + (" | gộp %d vòng" % sol['loop']['count'] if sol['loop'] else ""))
+                    + (" | gộp %d vòng từ %d cảnh" % (sol['loop']['count'], sol['loop']['scenes']) if sol['loop'] else "")
+                    + (" | đầu diễn %d vòng" % sol['loop']['turns'] if sol['loop'] and 'turns' in sol['loop'] else ""))
         return {'FINISHED'}
 
 
@@ -655,13 +708,20 @@ class SRP_PT_video_solve(ui._Base, bpy.types.Panel):
         row = L.row()
         row.alert = seen < 0.8 * len(track['conf'])
         row.label(text="Thấy người ở %d/%d frame" % (seen, len(track['conf'])), icon='INFO')
-        two = 'image2' in track and VS.pair(track) is not None
+        listed, bad = scene_list(track), off()
+        box = L.box().column(align=True)
+        box.label(text="Góc quay tự nhận được:", icon='VIEW_CAMERA')
+        for i, (a, b, name) in enumerate(listed):
+            on = i not in bad
+            row = box.row()
+            if len(listed) > 1:
+                row.operator("srp.video_scene", text="", emboss=False,
+                             icon='CHECKBOX_HLT' if on else 'CHECKBOX_DEHLT').index = i
+            row.label(text="Frame %d–%d: %s" % (a + track['first'], b - 1 + track['first'], name))
+        two = any("hai góc" in x[2] for x in listed)
         if two:
             L.prop(st, "dual")
         if not (two and st.dual):
-            L.prop(st, "view")
-            if st.view == 'ANGLE':
-                L.prop(st, "angle")
             L.prop(st, "neutral")
             if st.neutral == 'FRAME':
                 L.prop(st, "neutral_frame")
@@ -671,6 +731,9 @@ class SRP_PT_video_solve(ui._Base, bpy.types.Panel):
             row = col.row(align=True)
             row.prop(st, "cycle_len")
             row.prop(st, "mirror", toggle=True)
+            row = col.row(align=True)
+            row.enabled = st.head
+            row.prop(st, "head_full", toggle=True, icon='USER')
         col = L.column(align=True)
         col.prop(st, "smooth", slider=True)
         if not (two and st.dual):
@@ -742,7 +805,7 @@ class SRP_PT_video_setup(ui._Base, bpy.types.Panel):
 
 
 CLASSES = (SRP_VideoSettings, SRP_OT_video_install, SRP_OT_video_uninstall, SRP_OT_video_detect,
-           SRP_OT_video_keys, SRP_OT_video_key_edit, SRP_OT_video_jump, SRP_OT_video_build,
+           SRP_OT_video_keys, SRP_OT_video_scene, SRP_OT_video_key_edit, SRP_OT_video_jump, SRP_OT_video_build,
            SRP_OT_video_interp, SRP_OT_video_ref,
            SRP_PT_video, SRP_PT_video_solve, SRP_PT_video_keys, SRP_PT_video_setup)
 

@@ -7,6 +7,23 @@ Bài test nằm trong `tests/` của repo (không đi kèm file zip phát hành)
 `tests/README.md`. Các mục cũ nhắc tên bài test thời trước khi có bộ test
 chung -- một số bài đó đã gộp vào `tests/cases/`.
 
+## 1.45.0 — 2026-12-01
+
+**Khu Video: đầu và cổ diễn được** (`videohead.py` mới, `videosolve.py`, `videoui.py`, `videoworker.py`).
+- Trước đây đầu gần như theo thân: hướng đầu bị trừ đi trung bình của chính nó (ngửa mặt cả đoạn thành 0),
+  trục đầu dựng từ hai tai dù một tai bị che, và *Gộp chu kỳ* lấy trung vị nên xoá cú ngoái một lần.
+- Khớp một đầu mẫu cứng vào mũi, mắt, tai; điểm bị che thì bỏ. Mắt của RTMPose trước đây bị vứt đi.
+- *Đầu diễn theo video*: thân lặp một vòng, đầu diễn cả đoạn. Tự bật khi đầu rời hướng thường ngày quá 25 độ.
+- Đo trên video render từ Female (61 frame, quay ±45, ngửa / cúi 25, nghiêng 22): lệch trung bình 10,8 độ
+  (trước mặt), 13,3 (chéo 40), 14,0 (nghiêng 85); để đầu đứng yên thì lệch 25,7. Tối đa 17,5 / 24,1 / 26,8.
+
+**Khu Video: góc quay và cắt cảnh tự nhận, bỏ ô Góc quay** (`videosolve.py`, `videoworker.py`, `videoui.py`).
+- Ô cũ chỉ xoay kết quả, khai sai là nhân vật quay theo. Nay mỗi cảnh đo góc từ vai + hông, nhân vật luôn nhìn
+  thẳng. Video có đáp án 0 / 40 / 85 độ ra 0 / 42 / 90 và -0,5 / 41 / 90.
+- Cắt cảnh, chuyển mờ dần và lúc người ra khỏi khung tách thành cảnh riêng, có danh sách để bỏ tích.
+- Gộp chu kỳ nhiều cảnh cùng động tác: mỗi cảnh góp chiều mà góc đó đo chắc.
+- Hai người cùng khung: dò cả ảnh có khi chỉ ra một, nay dò thêm từng nửa ảnh.
+
 ## 1.44.0 — 2026-12-01
 
 **Khu Video: video -> block out** (`videoui.py`, `videopose.py`, `videoworker.py`,

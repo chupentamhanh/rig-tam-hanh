@@ -211,7 +211,7 @@ U.save_track(t, 11, "gia.mp4")
 back = U.load_track()
 rep("khớp lưu trong file .blend đọc lại đúng", back is not None and np.allclose(back['image'], t['image'], atol=0.01)
     and back['first'] == 11 and back['fps'] == 24.0)
-st.view, st.neutral, st.name, st.start, st.smooth = '0', 'OFF', "T_block", 5, 0.0
+st.neutral, st.name, st.start, st.smooth = 'OFF', "T_block", 5, 0.0
 rep("nút tìm pose chính", bpy.ops.srp.video_keys() == {'FINISHED'} and U.keys()[0] == 0)
 n = len(U.keys())
 sc.frame_set(5 + 4)
@@ -295,8 +295,78 @@ def walk(h):
 fr, wf = walk(0.0)
 sd, ws = walk(math.radians(-90))
 both = dict(image=sd, world=ws, conf=np.ones(len(sd)), fps=25.0, first=1, image2=fr)
-rep("tự nhận góc trước / góc nghiêng", VS.guess_heading(both) == -90 and VS.pair(both) is not None
-    and VS.guess_heading(dict(both, image=fr)) == 0 and VS.pair(dict(image=fr, conf=both['conf'])) is None)
+rep("ghép được góc trước + góc nghiêng, một góc thì không", VS.pair(both) is not None
+    and VS.pair(dict(image=fr, conf=both['conf'])) is None and VS.views_text(both) == "hai góc: trước + bên phải")
+got, ok = [], True
+for deg in (0, 30, -45, 90, -90, 135, 180):
+    im, wd = walk(math.radians(deg))
+    h = math.degrees(VS.heading_of(dict(image=im, world=wd, conf=np.ones(len(im)), fps=25.0)))
+    got.append(round(h))
+    ok = ok and abs((h - deg + 180) % 360 - 180) < 4
+rep("tự đo góc quay 7 hướng (< 4°)", ok, str(got))
+no_h = VS.solve(dict(image=sd, world=ws, conf=np.ones(len(sd)), fps=25.0), rig, dict(neutral='OFF'))
+fwd = -no_h['rot']["Hip_Master"][:, :, 1].mean(0)
+rep("không khai góc gì, nhân vật vẫn nhìn thẳng", abs(math.degrees(math.atan2(fwd[0], -fwd[1]))) < 4)
+bad3 = ws.copy()
+bad3[..., 2] *= -1                                         # chiều sâu nhận ngược: 3D bảo quay bên kia
+rep("3D nhận ngược bên thì tin mũi và mũi chân trên hình", abs(math.degrees(VS.heading_of(
+    dict(image=sd, world=bad3, conf=np.ones(len(sd)), fps=25.0))) + 90) < 6)
+
+cross = sd.copy()
+cross[..., 0] += np.linspace(0, 900, len(sd))[:, None]
+c_, s_ = math.cos(0.3), math.sin(0.3)
+weak = ws @ np.array([[c_, 0, s_], [0, 1, 0], [-s_, 0, c_]])
+h_ = math.degrees(VS.heading_of(dict(image=cross, world=weak, conf=np.ones(len(sd)), fps=25.0)))
+rep("chạy ngang khung: 3D đo hụt vẫn ra đúng 90°", abs(abs(h_) - 90) < 1e-6, "%.1f" % h_)
+
+# cắt cảnh
+rng = np.random.default_rng(1)
+room, room2 = rng.random((18, 32)), rng.random((18, 32))
+TH = np.stack([room] * 30 + [room2] * 30) + rng.normal(0, 0.01, (60, 18, 32))
+rep("cắt cảnh nhìn trên hình", VW.shots(TH).tolist() == [0] * 30 + [1] * 30)
+TH = np.stack([room] * 60) + rng.normal(0, 0.01, (60, 18, 32))
+TH[25:35] *= np.abs(np.linspace(-1, 1, 10))[:, None, None]
+q = VW.shots(TH)
+rep("chuyển cảnh mờ dần: bỏ đoạn mờ, tách hai cảnh", q[0] == 0 and q[-1] == 1 and (q[28:32] == -1).all(), str(q.tolist()))
+TH = np.stack([np.roll(room, i // 3, 1) * 0.15 + 0.7 for i in range(60)])
+rep("người chạy ngang khung không bị coi là cắt cảnh", (VW.shots(TH) == 0).all())
+
+
+class Half:
+    """Dò cả ảnh chỉ ra một người, dò nửa trái mới ra người kia."""
+    def people(self, img):
+        return [(0.9, (70, 50, 100, 0.0))] if img.shape[1] == 100 else [(0.9, (150, 50, 100, 0.0))]
+
+
+a_, b_ = VW.two(Half(), np.zeros((12, 100, 200, 3), np.uint8))
+rep("hai người cùng khung: dò thêm từng nửa ảnh", b_ is not None and {a_[0], b_[0]} == {150, 70}, "%s %s" % (a_, b_))
+
+# hai cảnh hai góc nối nhau, giữa là đoạn chuyển
+join = lambda x, y: np.concatenate([x, np.zeros((6,) + x.shape[1:]), y])
+n1 = len(sd)
+two_shots = dict(image=join(sd, fr), world=join(ws, wf), conf=join(np.ones(n1), np.ones(n1)), fps=25.0, first=1,
+                 shot=np.r_[np.zeros(n1), -np.ones(6), np.ones(n1)].astype(int))
+sc_ = VS.scenes(two_shots)
+rep("hai cảnh, mỗi cảnh một góc", sc_ == [(0, n1), (n1 + 6, 2 * n1 + 6)] and
+    [round(p['heading'] * 2 / math.pi) for p in VS.prepare(two_shots, {})] == [-1, 0], str(sc_))
+so = VS.solve(two_shots, rig, dict(neutral='OFF'))
+y = np.degrees(np.arctan2(-so['rot']["Hip_Master"][:, 0, 1], so['rot']["Hip_Master"][:, 1, 1]))
+rep("nhân vật không quay người khi máy đổi góc", np.abs(np.median(y[:n1])) < 4 and np.abs(np.median(y[n1:])) < 4
+    and len(y) == 2 * n1 and so['frames'][n1] == n1 + 6, "%.1f %.1f" % (np.median(y[:n1]), np.median(y[n1:])))
+so = VS.solve(two_shots, rig, dict(neutral='OFF', cycle=True, cycle_len=24))
+rep("gộp vòng của hai cảnh", so['loop']['scenes'] == 2 and so['loop']['gait'] and np.ptp(so['foot']['L'][:, 1]) > 0.4 * leg,
+    "%s" % so['loop'])
+rep("bỏ một cảnh", len(VS.solve(two_shots, rig, dict(neutral='OFF', off=(0,)))['hips']) == n1)
+U.save_track(two_shots, 1, "gia.mp4")
+rep("giao diện: danh sách cảnh, tích bỏ", len(U.scene_list(U.load_track())) == 2
+    and bpy.ops.srp.video_scene(index=0) == {'FINISHED'} and U.off() == [0]
+    and bpy.ops.srp.video_scene(index=1) == {'CANCELLED'}
+    and U.scene_frame(ctx, U.load_track(), 3) is None and U.scene_frame(ctx, U.load_track(), n1 + 6) is not None
+    and "bên phải" in U.scene_list(U.load_track())[0][2] and "trước mặt" in U.scene_list(U.load_track())[1][2],
+    str(U.scene_list(U.load_track())))
+gone = dict(both, image2=None, conf=np.r_[np.ones(40), np.zeros(20), np.ones(n1 - 60)])
+rep("người ra khỏi khung rồi vào lại là hai cảnh", len(VS.scenes(gone)) == 2)
+rep("không còn ô chọn góc quay", not hasattr(st, "view") and not hasattr(st, "angle"))
 D, _m = VS.joints_dual(both, dict(VS.DEFAULTS, smooth=0.0), VS.pair(both))
 g = D[:, 27, 1] - D[:, 28, 1]
 w = -0.6 * np.sin(2 * np.pi * np.arange(len(g)) / W)
@@ -315,6 +385,69 @@ try:
     rep("không có chu kỳ thì báo lỗi", False)
 except ValueError as error:
     rep("không có chu kỳ thì báo lỗi", "lặp lại" in str(error) or "chu kỳ" in str(error), str(error)[:40])
+# ------------------------------------------------------------ đầu
+from rig_tam_hanh import videohead as VH
+
+
+def faces(tr, H, views):
+    """Vẽ khớp mặt của đầu mẫu xoay H vào các góc quay; tai bị che thì cho sai hẳn."""
+    out = {k: (v.copy() if hasattr(v, "copy") else v) for k, v in tr.items()}
+    for key, h in views:
+        m = VS.rotz(-h)
+        q = np.einsum('ij,njk,mk->nmi', m, H, VH.MODEL)
+        o = np.einsum('ij,njk,mk->nmi', m, H, VH.OUT)[..., 1]
+        n = len(q)
+        out[key][:n, VH.PTS, 0] = 300 + 150 * q[..., 0] + np.where(o > 0.5, 25, 0)
+        out[key][:n, VH.PTS, 1] = 160 - 150 * q[..., 2]
+        out[key][:n, VH.PTS, 2] = np.where(o > 0.5, 0.45, 0.9)
+        if key == 'image':
+            out['world'][:n, VH.PTS] = np.stack([q[..., 0], -q[..., 2], q[..., 1]], -1) * 0.8
+    return out
+
+
+def off(A, B):
+    return np.degrees(np.arccos(np.clip((np.einsum('nij,nij->n', A, B) - 1) / 2, -1, 1)))
+
+
+g = np.arange(len(fr)) / len(fr) * 2 * math.pi
+turn = np.stack([0.7 * np.sin(g), 0.35 * np.sin(2 * g), 0.25 * np.cos(g)], 1)
+H = VH.euler(turn)
+rep("đầu mẫu: quay trái +X, ngửa +Z", np.allclose(-VH.euler(np.array([[math.pi / 2, 0, 0]]))[0][:, 1], (1, 0, 0))
+    and -VH.euler(np.array([[0, 0.5, 0]]))[0][2, 1] > 0.4)
+for name, key, h, limit in (("trước mặt", fr, 0.0, 6), ("bên trái", walk(math.radians(90))[0], math.radians(90), 9)):
+    tr = faces(dict(image=key, world=np.zeros((len(fr), 33, 3)), conf=np.ones(len(fr)), fps=25.0), H, (('image', h),))
+    got = VH.frames(tr, dict(VS.DEFAULTS, heading=h, smooth=0.0), None, VS.gauss, VS.fill)
+    e = off(H, got)
+    rep("hướng đầu, máy quay %s, tai bị che sai hẳn (< %d°)" % (name, limit), e.mean() < limit, "%.1f° / %.1f°" % (e.mean(), e.max()))
+tr = faces(both, H, (('image', math.radians(-90)), ('image2', 0.0)))
+got = VH.frames(tr, dict(VS.DEFAULTS, smooth=0.0), VS.pair(tr), VS.gauss, VS.fill)
+rep("hướng đầu từ hai góc (< 4°)", off(H, got).mean() < 4, "%.1f°" % off(H, got).mean())
+up20 = VH.euler(np.tile([0, math.radians(20), 0], (len(fr), 1)))
+so = VS.solve(faces(both, up20, (('image', math.radians(-90)), ('image2', 0.0))), rig, dict(cycle=True, neutral='OFF'))
+fw = -so['rot']["Head"][:, :, 1]
+rep("ngửa mặt suốt đoạn thì rig cũng ngửa, không bị trừ mất", abs(math.degrees(math.asin(fw[:, 2].mean())) - 20) < 4,
+    "%.1f°" % math.degrees(math.asin(fw[:, 2].mean())))
+look = np.zeros((len(fr), 3))
+look[45:60, 0] = math.radians(50)                          # ngoái đúng một lần
+look = VS.gauss(look, 2.0)
+tr = faces(both, VH.euler(look), (('image', math.radians(-90)), ('image2', 0.0)))
+yaw = lambda so: np.degrees(np.arctan2(-so['rot']["Head"][:, 0, 1], so['rot']["Head"][:, 1, 1]))
+a, b = (VS.solve(tr, rig, dict(cycle=True, cycle_len=24, neutral='OFF', head_full=f)) for f in (False, True))
+m = b['loop'].get('turns', 0)
+rep("gộp chu kỳ + đầu diễn: cú ngoái một lần còn nguyên, khép vòng", yaw(a).max() < 12 and 38 < yaw(b).max() < 62 and m >= 2
+    and len(b['hips']) == m * VS.LOOP + 1 and abs(yaw(b)[0] - yaw(b)[-1]) < 1 and len(VS.key_frames(b)) == 8 * m + 1,
+    "%.0f° -> %.0f°, %d vòng" % (yaw(a).max(), yaw(b).max(), m))
+d = dict(VS.DEFAULTS)
+D2, _m = VS.joints_dual(tr, d, VS.pair(tr))
+much = VS.cycle_of(tr, d)[1]
+quiet = faces(both, up20, (('image', math.radians(-90)), ('image2', 0.0)))
+little = VS.cycle_of(quiet, d)[1]
+rep("tự nhận ra đầu có diễn", much > 25 and little < 10, "%.1f° / %.1f°" % (much, little))
+rep("đổi bố cục khớp giữ mắt", np.allclose(VW.to33(k)[:, [2, 5], :2], k[:, [1, 2], :2]))
+no = {q: (v.copy() if hasattr(v, "copy") else v) for q, v in both.items()}
+for q in ('image', 'image2'):
+    no[q][:, VH.PTS, 2] = 0
+rep("không có khớp mặt thì đầu theo thân, không lỗi", "Head" not in VS.solve(no, rig, dict(neutral='OFF'))['rot'])
 U.save_track(both, 1, "gia.mp4")
 rep("lưu cả góc thứ hai", U.load_track()['image2'].shape == fr.shape)
 st.cycle, st.cycle_len, st.name, st.neutral = True, 24, "T_vong", 'OFF'

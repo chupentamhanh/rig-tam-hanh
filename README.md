@@ -316,7 +316,7 @@ Có hai cách điều khiển biểu cảm, dùng một trong hai (hoặc cả h
   2. Chọn video và đoạn cần lấy, chọn rig, bấm *Nhận khớp*. Máy quay đứng yên, một người, thấy
      cả người; mp4 H.264 là chắc nhất.
   3. Video ghép góc trước + góc nghiêng thì tự *Ghép hai góc* để đo chiều sâu. Đi / chạy / thở:
-     *Gộp chu kỳ* lấy trung vị mọi vòng thành một vòng khép kín, 8 pose. Video một góc: xem lại *Góc quay* đúng với video. *Chuẩn* bù sai số ngả người theo một frame đứng thẳng.
+     *Gộp chu kỳ* lấy trung vị mọi vòng thành một vòng khép kín, 8 pose. *Đầu diễn theo video*: thân vẫn lặp một vòng, riêng đầu diễn đúng như video (ngoái nhìn…), action dài nhiều vòng. Góc quay và chỗ cắt cảnh tự nhận, hiện thành danh sách trong khung; nhân vật luôn nhìn thẳng. Cảnh nào không muốn lấy thì bỏ tích. *Chuẩn* bù sai số ngả người theo một frame đứng thẳng.
   4. *Tìm pose chính*, thêm bớt pose, rồi *Dựng block out*: tay FK, chân IK, giữ pose (Stepped).
      Nút *Spline* để đổi sang chuyển động mượt.
   - Chỉ là block out: chiều sâu từ một góc quay là phần đoán, tay bị che hay sai; không có ngón
