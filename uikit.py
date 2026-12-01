@@ -23,6 +23,7 @@ ZONES = (
     ('BUILD', "Dựng", 'ARMATURE_DATA', "Dựng rig từ bộ xương ref rồi bind skin"),
     ('FACE', "Mặt", 'SHAPEKEY_DATA', "Shape key khuôn mặt, face rig bằng bendy bone, pose thành shape key, đối xứng L/R"),
     ('ANIM', "Diễn", 'POSE_HLT', "Picker, FK/IK, công cụ animate, onion skin"),
+    ('VIDEO', "Video", 'FILE_MOVIE', "Dựng block out từ video: nhận khớp, chọn pose chính, ra action"),
     ('EXPORT', "Xuất", 'EXPORT', "Xuất nhân vật + animation sang Unity Humanoid"),
     ('FIX', "Sửa", 'TOOL_SETTINGS', "Quét lỗi rig, dựng lại driver, khám rig, đổi tên xương"),
 )
@@ -40,7 +41,8 @@ def zone(context):
     """Khu đang mở. Vào Pose Mode thì tự sang Diễn."""
     mode = context.mode
     if mode != _state['mode']:
-        if _state['mode'] is not None and mode == 'POSE':
+        # Dang o khu Video thi o yen: xem / sua block out la phai ra vao Pose Mode lien tuc.
+        if _state['mode'] is not None and mode == 'POSE' and _state['zone'] != 'VIDEO':
             _state['zone'] = 'ANIM'
         _state['mode'] = mode
     if _state['zone'] is None:
@@ -141,7 +143,15 @@ def draw_zone_bar(layout, context):
     row = layout.row(align=True)
     row.scale_y = 1.3
     broken = bool(health.broken_rigs())
-    for key, label, icon, _desc in ZONES:
+    # Cot hep thi sau nut mot hang bi cat chu: tach hai hang ba nut.
+    width = context.region.width / max(context.preferences.system.ui_scale, 0.1) if context.region else 999
+    col = None
+    if width < 340:
+        col = row.column(align=True)
+        row = col.row(align=True)
+    for i, (key, label, icon, _desc) in enumerate(ZONES):
+        if col is not None and i == 3:
+            row = col.row(align=True)
         cell = row.row(align=True)
         if key == 'FIX' and broken:
             cell.alert = True
@@ -291,6 +301,16 @@ HELP = {
     'repair_logic': ("Driver & rig logic", (
         "Dựng lại constraint, driver switch, driver hiện/ẩn collection, custom prop.",
         "An toàn: không đổi kết quả solve.",
+    )),
+    'video': ("Video → block out", (
+        "Video: máy quay đứng yên, một người, thấy cả người. mp4 H.264 là chắc nhất.",
+        "1. Chọn rig, chọn video và đoạn cần lấy, bấm Nhận khớp (Esc để huỷ).",
+        "2. Video ghép góc trước + nghiêng thì tự ghép hai góc. Một góc: xem lại Góc quay.",
+        "Đi, chạy, thở: bật Gộp chu kỳ, cả video thành một vòng khép kín.",
+        "3. Tìm pose chính, thêm bớt, rồi Dựng block out: tay FK, chân IK.",
+        "4. Chỉnh tiếp thẳng trên rig. Dựng lại là ghi đè: đổi Tên action để giữ bản cũ.",
+        "Chiều sâu từ một góc quay là phần đoán; tay bị che hay sai.",
+        "Video xử lý trên máy, không gửi đi đâu.",
     )),
     'retarget': ("Retarget animation", (
         "Chép animation từ bộ xương khác sang rig này, bake ra FK / IK.",

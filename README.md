@@ -3,7 +3,8 @@
 Bộ công cụ rig nhân vật cho Blender: dựng rig từ bộ xương ref hoặc theo một nhân vật
 mẫu đã rig sẵn, bind skin và quần áo, sửa và tối ưu weight, dựng shape key khuôn mặt,
 công cụ diễn hoạt (picker, snap FK/IK, onion skin) và xuất sang Unity dạng Humanoid.
-Chạy hoàn toàn offline, giao diện tiếng Việt.
+Chạy trên máy, giao diện tiếng Việt. Riêng khu *Video* tải bộ nhận khớp một lần, sau đó
+cũng chạy offline.
 
 ![Rig Tẩm Hành trong Blender](docs/images/hero.png)
 
@@ -26,6 +27,8 @@ Chạy hoàn toàn offline, giao diện tiếng Việt.
 - **Diễn hoạt**: picker, chuyển và snap FK↔IK, bake theo đoạn, onion skin.
 - **Xuất Unity Humanoid**: xuất FBX nhân vật + animation kèm bảng ánh xạ xương; script
   import cho Unity tự dựng Avatar, không cần map tay.
+- **Video → block out** (khu *Video*): nhận khớp người trong video, tự chọn pose
+  chính, dựng action block out trên rig để chỉnh tiếp.
 - **Sửa & kiểm tra**: khám rig, dựng lại driver/constraint, dọn bone shape, đổi tên xương
   trong action.
 
@@ -305,6 +308,19 @@ Có hai cách điều khiển biểu cảm, dùng một trong hai (hoặc cả h
 - **Công cụ**: ghi key, nhảy key, lật pose sang bên kia, chọn bên kia, reset (đang chọn /
   cả rig), tween 25–75%.
 - **Onion skin**: hiện bóng các frame trước / sau.
+- **Video → block out**, ở khu **Video** của panel Rig Tẩm Hành:
+  1. Lần đầu bấm *Cài bộ nhận khớp*: tải khoảng 140 MB (onnxruntime từ pypi.org, mô hình
+     MediaPipe Pose từ huggingface.co/opencv, RTMPose-l từ download.openmmlab.com, giấy phép
+     MIT / Apache 2.0) vào thư mục riêng.
+     Cần bật Preferences > System > Allow Online Access. Video xử lý trên máy, không gửi đi đâu.
+  2. Chọn video và đoạn cần lấy, chọn rig, bấm *Nhận khớp*. Máy quay đứng yên, một người, thấy
+     cả người; mp4 H.264 là chắc nhất.
+  3. Video ghép góc trước + góc nghiêng thì tự *Ghép hai góc* để đo chiều sâu. Đi / chạy / thở:
+     *Gộp chu kỳ* lấy trung vị mọi vòng thành một vòng khép kín, 8 pose. Video một góc: xem lại *Góc quay* đúng với video. *Chuẩn* bù sai số ngả người theo một frame đứng thẳng.
+  4. *Tìm pose chính*, thêm bớt pose, rồi *Dựng block out*: tay FK, chân IK, giữ pose (Stepped).
+     Nút *Spline* để đổi sang chuyển động mượt.
+  - Chỉ là block out: chiều sâu từ một góc quay là phần đoán, tay bị che hay sai; không có ngón
+    tay và mặt.
 - **Retarget animation**: chép animation từ bộ xương khác sang rig — Mixamo FBX, BVH mocap,
   FBX bất kỳ, hay rig Rig Tẩm Hành khác (Kid / Adult).
   1. **Nhập file animation** (FBX / BVH; file lạ trục bị nằm thì addon tự dựng đứng), hoặc chọn

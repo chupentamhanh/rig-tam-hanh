@@ -11,12 +11,12 @@ Xem CHANGELOG.md ben canh file nay: ghi doi gi o ban nao, kem SO DO DUOC.
 bl_info = {
     "name": "Rig Tẩm Hành",
     "author": "Chú Pen Tẩm Hành",
-    "version": (1, 43, 0),
+    "version": (1, 44, 0),
     "blender": (5, 0, 0),
     "location": "View3D > N-Panel > Rig Tẩm Hành",
     "description": "Dựng rig từ bộ xương ref hoặc theo nhân vật mẫu, weight, "
                    "quần áo, shape key khuôn mặt, snap IK/FK, picker, xuất Unity "
-                   "Humanoid. Chạy hoàn toàn offline",
+                   "Humanoid. Chạy trên máy; tab Video tải bộ nhận khớp một lần",
     "category": "Rigging",
 }
 
@@ -27,11 +27,11 @@ from bpy.props import BoolProperty
 
 from . import (prefs, compat, rigdef, build, support, health, snap, widgets, picker,
                tools, onion, refrig, cloth, generate, refsync, facerig, face, posekey,
-               mirrorkey, fitref, bakeweights, followkeys, facebendy, weightfence, topoweights, templateweights, weightauto, retarget, markers, unityexport, remap, uikit, ux, ui)
+               mirrorkey, fitref, bakeweights, followkeys, facebendy, weightfence, topoweights, templateweights, weightauto, retarget, markers, unityexport, remap, uikit, ux, ui, videopose, videosolve, videoui)
 
 _MODULES = (prefs, compat, rigdef, build, support, health, snap, widgets, picker, tools,
             onion, refrig, cloth, generate, refsync, facerig, face, posekey, mirrorkey,
-            fitref, bakeweights, followkeys, facebendy, weightfence, topoweights, templateweights, weightauto, retarget, markers, unityexport, remap, uikit, ux, ui)
+            fitref, bakeweights, followkeys, facebendy, weightfence, topoweights, templateweights, weightauto, retarget, markers, unityexport, remap, uikit, ux, ui, videopose, videosolve, videoui)
 
 
 class SRP_Preferences(bpy.types.AddonPreferences):
@@ -75,7 +75,7 @@ _CLASSES = ((SRP_Preferences,) + build.CLASSES + support.CLASSES + health.CLASSE
             + refrig.CLASSES + cloth.CLASSES + generate.CLASSES + refsync.CLASSES
             + face.CLASSES + posekey.CLASSES + mirrorkey.CLASSES
             + fitref.CLASSES + bakeweights.CLASSES + followkeys.CLASSES + facebendy.CLASSES + weightfence.CLASSES + retarget.CLASSES + markers.CLASSES + unityexport.CLASSES + remap.CLASSES
-            + uikit.CLASSES + ux.CLASSES + ui.CLASSES)
+            + uikit.CLASSES + ux.CLASSES + ui.CLASSES + videoui.CLASSES)
 
 
 def register():
@@ -89,6 +89,7 @@ def register():
     unityexport.register_extra()
     retarget.register_extra()
     markers.register_extra()
+    videoui.register_extra()
     health.register_extra()
     # Khong quet ngay trong register(): luc do `bpy.context` la _RestrictContext,
     # chua co `scene`. Hoan mot nhip qua timer, dung duong nhu khi mo file.
@@ -97,6 +98,7 @@ def register():
 
 def unregister():
     health.unregister_extra()
+    videoui.unregister_extra()
     markers.unregister_extra()
     retarget.unregister_extra()
     unityexport.unregister_extra()

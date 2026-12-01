@@ -7,6 +7,36 @@ Bài test nằm trong `tests/` của repo (không đi kèm file zip phát hành)
 `tests/README.md`. Các mục cũ nhắc tên bài test thời trước khi có bộ test
 chung -- một số bài đó đã gộp vào `tests/cases/`.
 
+## 1.44.0 — 2026-12-01
+
+**Khu Video: video -> block out** (`videoui.py`, `videopose.py`, `videoworker.py`,
+`videosolve.py`).
+- Bộ nhận khớp không kèm addon: nút *Cài bộ nhận khớp* tải onnxruntime + MediaPipe Pose + RTMPose-l (~140 MB,
+  ~190 MB sau khi bung) vào `datafiles/rig_tam_hanh_video`, phiên bản ghim, mô hình kiểm SHA-256.
+  Chạy ở tiến trình riêng nên hỏng cũng không kéo Blender sập theo.
+- Bám người xuôi rồi ngược, mỗi frame lấy lượt đáng tin hơn (chỉ bám xuôi thì đoạn đầu quay
+  nghiêng từng bị bám nhầm vào nửa trên).
+- Chỉ lấy hướng chi, độ dài của rig. Hai chiều trên ảnh lấy thẳng từ khớp 2D, chỉ chiều sâu là
+  đoán. *Chuẩn* theo frame đứng thẳng bù sai số cố định và chỉ đổi chiều sâu.
+- Pose chính: thêm dần frame mà nội suy sai nhiều nhất; lúc chân chạm / nhấc luôn là pose chính.
+- Đo trên video render từ nhân vật Female (đáp án biết trước, 61 frame, có vẫy tay, bước, ngồi):
+  lệch hướng chi trung bình 15,4° (trước mặt), 14,5° (chéo 40°), 17,9° (nghiêng 85°); hông lệch
+  cao tối đa 51 / 63 / 79 mm; chân trụ trượt tối đa 2,3 / 3,4 / 14,9 mm mỗi frame. Tay bị thân
+  che (quay nghiêng) lệch 43–47°. Yêu cầu 6 pose ở góc chéo: chọn frame 1, 13, 24, 35, 47, 61,
+  đáp án 1, 13, 25, 37, 49, 61. Với khớp chuẩn, bộ giải lệch tối đa 6,4° ở năm góc quay.
+- Các số đo trên là của bộ nhận khớp đầu tiên (chỉ MediaPipe).
+- **Thay bộ nhận khớp 2D bằng RTMPose-l** (+105 MB): MediaPipe nhầm hai chân ở góc nghiêng trong
+  video đi bộ thật. Nhầm trái / phải được gỡ theo quỹ đạo; chiều sâu vẫn lấy của MediaPipe.
+  Đo lại video có đáp án: 13,2° / 13,9° / 17,8° (trước 15,4 / 14,6 / 17,9): một góc quay thì phần
+  sai còn lại là chiều sâu.
+- **Ghép hai góc**: video có cả góc trước và nghiêng thì đo chiều sâu, không đoán.
+- **Gộp chu kỳ**: trung vị mọi vòng lặp -> một vòng khép kín. Video đi bộ 669 frame: 78 pose rời ->
+  8 pose một vòng.
+- Bỏ *Sửa khớp frame này*: 78 pose thì không thể sửa tay từng frame.
+- Chân trụ trôi trên máy chạy bộ không bị khoá chết; bàn chân giữ chạm gót / nhón mũi khi thấy rõ.
+
+Test mới `video` 46 mục (không cần bộ nhận khớp); cả bộ 36/36.
+
 ## 1.43.0 — 2026-12-01
 
 **Support bone** (`support.py`, khu *Sửa → Trọng số skin*).
