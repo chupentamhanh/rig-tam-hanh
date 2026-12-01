@@ -7,7 +7,7 @@ Bài test nằm trong `tests/` của repo (không đi kèm file zip phát hành)
 `tests/README.md`. Các mục cũ nhắc tên bài test thời trước khi có bộ test
 chung -- một số bài đó đã gộp vào `tests/cases/`.
 
-## Chưa phát hành
+## 1.43.0 — 2026-12-01
 
 **Support bone** (`support.py`, khu *Sửa → Trọng số skin*).
 - *Tạo support bone*: 10 nhóm, tối đa 24 xương deform + 2 xương đo bàn chân, ẩn trong
