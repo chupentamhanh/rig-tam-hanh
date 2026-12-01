@@ -99,6 +99,16 @@ TEMPLATE_BY_KIND = {t['kind']: t for t in LIMB_TEMPLATES}
 # và Humanoid dùng chung một đường. Khác duy nhất: control IK đặt ở chỗ chạm đất.
 TAG_LEG = "srp_leg"
 TAG_CHAIN = "srp_chain"     # xuong phu nguoi dung them (tai, duoi, canh...), luon xuat sang game
+# Xuong support (`support.py`): deform nhung KHONG thuoc ban ve va khong phai chuoi
+# phu. Chuoi phu thi luon xuat sang game va co bo ref rieng -- gan nham la support
+# bone lot vao FBX "Chi xuong Humanoid" va thanh xuong ref cua nguoi dung.
+SUPPORT_PREFIXES = ("Sup_", "SupMch_")
+
+
+def is_support(name):
+    return name.startswith(SUPPORT_PREFIXES)
+
+
 LEG_TYPES = (
     ('HUMAN', "Người", "Đi bằng cả bàn chân, gót chạm đất"),
     ('PAW', "Chó / thú", "Đi bằng ngón: cổ chân sau nhấc cao, gối sau gập ngược"),

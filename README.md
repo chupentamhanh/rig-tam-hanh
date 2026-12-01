@@ -175,6 +175,16 @@ Muốn đổi trên bộ ref đã có: xoá bộ phận Chân hoặc Bàn tay tr
 
 Ở khu **Sửa → Trọng số skin**:
 
+Nút **Tạo support bone** thêm xương phụ chống thắt khi xoắn (bắp tay, cẳng tay, cẳng chân,
+đùi) và giữ thể tích khi gập (khuỷu, cổ tay, gối, cổ chân, vai, hông), rồi chia weight cho
+chúng từ weight đang có. Vai, hông và xoắn đùi tắt sẵn: nhân vật béo hay gãy hơn ở đó. Bấm lại
+để đổi lựa chọn, nút X để gỡ (weight về xương chi). Xuất Unity phải tắt *Chỉ xương Humanoid*
+thì support bone mới đi theo; driver không theo FBX nên chúng chỉ chạy theo animation bake
+từ Blender.
+
+**Khám rig** báo thêm khớp gối / khuỷu gập lệch pole (ba khớp không thẳng hàng) và chi bị
+cong ngoài vùng khớp (weight của khớp lan quá xa).
+
 Nút **Sửa weight** trước hết *tính lại weight theo lưới nhân vật*: chia lưới thành các mảnh
 rời, mảnh nào chỉ dùng xương nằm trong nó (mảnh không có xương -- vỏ, decal, nhãn cầu -- chép
 weight từ mảnh có xương ngay dưới); khoảng cách tới xương đi dọc bề mặt lưới nên weight

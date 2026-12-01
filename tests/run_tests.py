@@ -51,6 +51,7 @@ TESTS = [
     ("markers", "markers.py", None, ["{out}"], "CHECK", []),
     ("weight_localize", "weight_localize.py", None, ["{out}"], "CHECK", []),
     ("snapping", "snapping.py", None, ["{out}"], "CHECK", []),
+    ("support", "support.py", None, [], "CHECK", []),
     ("unity_export", "unity_export.py", "kid_facekeys.blend", ["{shared}/unity"], "SMOKE", []),
     ("unity_import", "unity_import.py", None, ["{shared}/unity"], "SMOKE", []),
     ("unity_export_combined", "unity_export.py", "kid_facekeys.blend", ["{shared}/unity_c", "combine"], "SMOKE", []),

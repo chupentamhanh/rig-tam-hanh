@@ -23,7 +23,7 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty,
                        IntProperty, PointerProperty, StringProperty)
 from mathutils import Vector
 
-from . import build, cloth, compat, face, markers, prefs, refrig, rigdef, snap, widgets
+from . import support, build, cloth, compat, face, markers, prefs, refrig, rigdef, snap, widgets
 
 def eye_bone_names(rig):
     """Mọi xương mắt trên rig, xếp theo cặp: Eye.L, Eye.R, Eye_2.L, Eye_2.R...
@@ -291,8 +291,11 @@ def build_plan(bones, parts, roll=True):
             plan.add(limb.ctrl, wrist, wrist + Vector((0.0, height * 0.08, 0.0)),
                      "Root", False, False, word_ik)
             pole = elbow - forward * (height * 0.20)          # ra SAU khuyu
+            # Pole tay theo Root, KHONG theo control: xoay ban tay bang ArmIK ma
+            # pole quay theo thi ca cang tay lat. (Pole chan theo LegIK la dung:
+            # dau goi phai theo huong ban chan.)
             plan.add(limb.pole, pole, pole + Vector((0.0, height * 0.05, 0.0)),
-                     limb.ctrl, False, False, word_ik)
+                     "Root", False, False, word_ik)
 
         elif kind == 'LEG':
             chain = [ref(part, b) for b in ("Thigh", "Shin", "Foot")]
@@ -750,7 +753,8 @@ class SRP_OT_bind(bpy.types.Operator):
             if role in ('TEETH', 'TONGUE'):
                 apart.update(face_role_bones(rig, role))
         skip = ((set(face_bone_names(rig)) if paint else eye_bones)
-                | set(mounted) | apart)
+                | set(mounted) | apart
+                | set(support.support_bones(rig)))     # chia lai ngay sau khi bind
         hidden = [b for b in rig.data.bones
                   if b.name in skip and b.use_deform]
         for bone in hidden:
@@ -847,6 +851,7 @@ class SRP_OT_bind(bpy.types.Operator):
             message += " | lấp %d vertex thiếu trọng số" % filled
 
         # Quan ao SAU mesh than: che do "chep tu than" doc trong so than vua bind.
+        support.repaint(rig)
         for line in cloth.bind_all(context, rig, mesh):
             message += " | " + line
 

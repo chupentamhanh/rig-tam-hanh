@@ -902,6 +902,7 @@ def automatic(context, obj, rig):
     from . import posekey
     head = posekey.head_bone(rig)
     skip = {c.name for c in head.children_recursive} if head else set()
+    skip |= {b.name for b in rig.data.bones if rigdef.is_support(b.name)}
     hidden = [b for b in rig.data.bones if b.name in skip and b.use_deform]
     for b in hidden:
         b.use_deform = False

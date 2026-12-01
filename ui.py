@@ -536,6 +536,9 @@ class SRP_PT_repair_weights(_NeedRig, bpy.types.Panel):
         row.scale_y = 1.3
         row.operator("srp.weights_auto", text="Sửa weight", icon='MOD_VERTEX_WEIGHT')
         row.operator_menu_enum("srp.weights_fix", "task", text="", icon='DOWNARROW_HLT')
+        row = layout.row(align=True)
+        row.operator("srp.support_add", icon='BONE_DATA')
+        row.operator("srp.support_remove", text="", icon='X')
         weightfence.draw_regions(layout, context)
         _rig, body = cloth._body_rig(context)
         if body is not None and len(context.scene.srp_generate.cloth_meshes):

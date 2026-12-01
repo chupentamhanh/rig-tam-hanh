@@ -26,7 +26,7 @@ import numpy as np
 from mathutils import Vector, kdtree
 from mathutils.bvhtree import BVHTree
 
-from . import cloth, posekey
+from . import rigdef, cloth, posekey
 
 SEED_SLACK = 1.25
 FALLOFF = 0.4
@@ -104,7 +104,8 @@ def compute(body, rig, falloff=FALLOFF, smooth=SMOOTH, seed_slack=SEED_SLACK, ro
     """Weight theo lưới cho `body`. Trả về (tên xương, W (n,m), thông tin) chưa ghi
     vào mesh. Chỉ xương deform không phải xương mặt."""
     face = posekey.face_bones(rig) or set()
-    bones = [b for b in rig.data.bones if b.use_deform and b.name not in face and b.length > 1e-5]
+    bones = [b for b in rig.data.bones if b.use_deform and b.name not in face and b.length > 1e-5
+             and not rigdef.is_support(b.name)]
     names = [b.name for b in bones]
     col = {nm: j for j, nm in enumerate(names)}
     M = rig.matrix_world.inverted() @ body.matrix_world

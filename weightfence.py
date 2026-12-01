@@ -414,7 +414,7 @@ def _chain_zones(rig):
     """{xương chuỗi phụ: xương gốc của chuỗi}. Mỗi chuỗi nối liền là một vùng riêng."""
     out = {}
     for b in rig.data.bones:
-        if not b.use_deform or not b.get(rigdef.TAG_CHAIN):
+        if not b.use_deform or not b.get(rigdef.TAG_CHAIN) or rigdef.is_support(b.name):
             continue
         root = b
         while root.use_connect and root.parent is not None and root.parent.get(rigdef.TAG_CHAIN):

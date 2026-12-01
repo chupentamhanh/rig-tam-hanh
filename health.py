@@ -11,7 +11,7 @@ import math
 import bpy
 from bpy.app.handlers import persistent
 
-from . import compat, prefs, rigdef
+from . import compat, prefs, rigdef, support
 
 ERROR, WARN, INFO = 'ERROR', 'WARN', 'INFO'
 _RANK = {ERROR: 0, WARN: 1, INFO: 2}
@@ -211,6 +211,80 @@ def check_ik(context, rig, limbs, out):
                 "là đổi kết quả solve của mọi action đã bake"))
 
 
+# Khop giua phai gap ve phia pole. Goi lech qua muc nay la chan gap cheo.
+PLANE_WARN = math.radians(10)
+# Chi gan thang tap thi mat phang gap khong xac dinh (va lech bao nhieu cung khong
+# thay): bo qua duoi 0,5% chieu dai chi.
+PLANE_MIN = 0.005
+
+
+def bend_offset(rig, limb):
+    """(goc giua huong gap luc nghi va pole, do lech khoi duong thang / chieu dai chi)."""
+    B = rig.data.bones
+    h, k, f, p = (B[n].head_local for n in (limb.ik[0], limb.ik[1], limb.ik[2], limb.pole))
+    axis = f - h
+    length = axis.length
+    if length < 1e-6:
+        return None, 0.0
+    axis = axis / length
+    bend = (k - h) - axis * (k - h).dot(axis)
+    pole = (p - h) - axis * (p - h).dot(axis)
+    if bend.length < 1e-6 or pole.length < 1e-6:
+        return None, 0.0
+    return bend.angle(pole), bend.length / length
+
+
+def check_plane(rig, limb, out):
+    """Hong-goi-co chan (vai-khuyu-co tay) co nam trong mat phang cua pole khong.
+
+    `POLE_SAI` khong bat duoc loi nay: pole_angle da bu dung nen o rest van khop
+    tuyet doi, nhung gap xuong la goi queo sang ben. Da mac: lech 43,5 do, lot
+    qua moi phep kham.
+    """
+    if limb.is_digitigrade(rig):
+        return
+    angle, offset = bend_offset(rig, limb)
+    if angle is None or offset < PLANE_MIN or angle < PLANE_WARN:
+        return
+    leg = limb.kind == 'LEG'
+    out.append(Finding(
+        WARN, "GAP_LECH",
+        "%s: %s gập lệch %.0f độ so với pole"
+        % (limb.label, "gối" if leg else "khuỷu", math.degrees(angle)),
+        "Nhìn từ trước, %s phải thẳng hàng. Bấm 'Chỉnh lại vị trí xương của rig', "
+        "dời khớp rồi 'Cập nhật rig từ ref'"
+        % ("hông - gối - cổ chân" if leg else "vai - khuỷu - cổ tay")))
+
+
+def check_support(rig, out):
+    names = support.support_bones(rig)
+    chain = [n for n in names if rig.data.bones[n].get(rigdef.TAG_CHAIN)]
+    if chain:
+        out.append(Finding(WARN, "SUP_CHUOI",
+                           "%d support bone mang nhãn chuỗi phụ" % len(chain),
+                           "Bấm lại 'Tạo support bone' để gỡ nhãn"))
+    drivers = rig.animation_data.drivers if rig.animation_data else ()
+    bad = [f for f in drivers if '"Sup_' in f.data_path and not f.driver.is_valid]
+    if bad:
+        out.append(Finding(ERROR, "SUP_DRIVER", "%d driver support bone hỏng" % len(bad),
+                           "Bấm lại 'Tạo support bone'"))
+
+
+# Duoi muc nay chi ghi chu: ao rong va vai thuong cong 5-10% ma nhin van on.
+LEAK_WARN = 0.10
+
+
+def check_leaks(rig, out):
+    """Chi bi cong ngoai vung khop: weight cua khop lan qua xa."""
+    for ob in support.meshes_of(rig):
+        for limb, joint, bone, size, part in support.leaks(rig, ob):
+            out.append(Finding(
+                WARN if part >= LEAK_WARN else INFO, "CHI_CONG",
+                "%s / %s: gập %s làm %s cong %.1f mm (%.0f%% chiều dài)"
+                % (ob.name, limb.label, joint, bone, size * 1000, part * 100),
+                "Weight của khớp lan quá xa — gom lại sát khớp"))
+
+
 # --------------------------------------------------- kiem tra action
 
 def _switch_values(action, limb, slot):
@@ -306,7 +380,10 @@ def run(context, rig, actions=None):
         check_constraint_names(rig, limb, out)
         check_drivers(rig, limb, out)
         check_collections(rig, limb, out)
+        check_plane(rig, limb, out)
     check_ik(context, rig, limbs, out)
+    check_support(rig, out)
+    check_leaks(rig, out)
 
     if actions is None:
         actions = _actions_of(rig)

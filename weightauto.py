@@ -24,7 +24,7 @@ import time
 
 import numpy as np
 
-from . import bakeweights, cloth, templateweights, topoweights, weightfence as WF
+from . import support, bakeweights, cloth, templateweights, topoweights, weightfence as WF
 
 MAX_INF = WF.MAX_INF
 MIN_W = WF.MIN_W
@@ -131,6 +131,9 @@ def autofix(context, body, rig, skip=()):
     R = WF.regions_for(body, rig, lay)
     keep = cloth.hand_painted(body)
     start = _rows(body)
+    sup = support.groups_of(rig) if support.support_bones(rig) else ()
+    if sup:                                 # sua tren weight goc, chia lai support o cuoi
+        support.fold(body, rig)
     cur = score(body, rig, lay, R)
     before = cur
     run = {
@@ -175,6 +178,8 @@ def autofix(context, body, rig, skip=()):
         else:
             _restore(body, old)
             out.append((key, label, 'UNDONE', n))
+    if sup:
+        support.paint(body, rig, sup)
     total = changed(start, _rows(body))
     if total:
         cloth._forget_skin(body, range(len(body.data.vertices)))

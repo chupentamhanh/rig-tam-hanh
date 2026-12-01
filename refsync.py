@@ -24,7 +24,7 @@ import bpy
 from bpy.props import BoolProperty
 from mathutils import Vector
 
-from . import build, generate, refrig, rigdef, snap
+from . import support, build, generate, refrig, rigdef, snap
 
 # Duoi nguong nay coi nhu khong dich (met). Sai so float32 cua head/tail.
 EPS = 1e-6
@@ -94,7 +94,8 @@ def _chains(rig, table):
 
     Moi cay con lien mach la mot chuoi. {ten: (kind, inst, side, ban ve, cha)}.
     """
-    skip = _generated_only(rig)
+    skip = _generated_only(rig) | {b.name for b in rig.data.bones
+                                   if rigdef.is_support(b.name)}
     loose = [b for b in rig.data.bones
              if b.use_deform and b.name not in table and b.name not in skip]
     names = {b.name for b in loose}
@@ -320,6 +321,8 @@ def apply_ref(context, ref, rig):
     for obj, matrix in pinned:
         obj.matrix_world = matrix
 
+    if changed or added:
+        support.refit(context, rig)
     if added:
         build.apply_logic(context, rig)
         generate.assign_widgets(context, rig, overwrite=False)

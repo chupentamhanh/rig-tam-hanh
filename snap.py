@@ -129,7 +129,7 @@ def snap_end_rotation(context, rig, limb, target_rotation):
     control va huong ban chan di qua LOCAL_WITH_PARENT/LOCAL_OWNER_ORIENT,
     khong phai copy world — do dung la cho da sai 28.66 do khi thu copy.
 
-    Bay o day: pole la CON cua control, nen xoay control se keo pole di theo
+    Bay o day: pole chan la CON cua control, nen xoay control se keo pole di theo
     va lam hong loi giai chuoi vua dat duoc (do duoc 130 mm lech khuyu).
     Nen moi vong phai ghim pole: nho vi tri world cua no truoc khi xoay, tra
     lai ngay sau khi xoay. Ghim roi thi hai buoc doc lap hoan toan — constraint

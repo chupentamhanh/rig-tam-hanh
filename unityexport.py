@@ -411,7 +411,8 @@ def check(arm):
 
 def chain_bones(arm):
     """Xuong deform thuoc chuoi phu nguoi dung them (tai, duoi, canh...)."""
-    return [b.name for b in arm.data.bones if b.use_deform and b.get(rigdef.TAG_CHAIN)]
+    return [b.name for b in arm.data.bones if b.use_deform and b.get(rigdef.TAG_CHAIN)
+            and not rigdef.is_support(b.name)]
 
 
 def game_bones(arm, hmap, only_human=False):

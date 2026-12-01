@@ -25,11 +25,11 @@ import importlib
 import bpy
 from bpy.props import BoolProperty
 
-from . import (prefs, compat, rigdef, build, health, snap, widgets, picker,
+from . import (prefs, compat, rigdef, build, support, health, snap, widgets, picker,
                tools, onion, refrig, cloth, generate, refsync, facerig, face, posekey,
                mirrorkey, fitref, bakeweights, followkeys, facebendy, weightfence, topoweights, templateweights, weightauto, retarget, markers, unityexport, remap, uikit, ux, ui)
 
-_MODULES = (prefs, compat, rigdef, build, health, snap, widgets, picker, tools,
+_MODULES = (prefs, compat, rigdef, build, support, health, snap, widgets, picker, tools,
             onion, refrig, cloth, generate, refsync, facerig, face, posekey, mirrorkey,
             fitref, bakeweights, followkeys, facebendy, weightfence, topoweights, templateweights, weightauto, retarget, markers, unityexport, remap, uikit, ux, ui)
 
@@ -70,7 +70,7 @@ for _module in _MODULES:
     importlib.reload(_module)
 
 # PropertyGroup phai dang ky TRUOC khi gan PointerProperty tro toi no.
-_CLASSES = ((SRP_Preferences,) + build.CLASSES + health.CLASSES + snap.CLASSES
+_CLASSES = ((SRP_Preferences,) + build.CLASSES + support.CLASSES + health.CLASSES + snap.CLASSES
             + widgets.CLASSES + picker.CLASSES + tools.CLASSES + onion.CLASSES
             + refrig.CLASSES + cloth.CLASSES + generate.CLASSES + refsync.CLASSES
             + face.CLASSES + posekey.CLASSES + mirrorkey.CLASSES

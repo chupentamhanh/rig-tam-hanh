@@ -7,6 +7,38 @@ Bài test nằm trong `tests/` của repo (không đi kèm file zip phát hành)
 `tests/README.md`. Các mục cũ nhắc tên bài test thời trước khi có bộ test
 chung -- một số bài đó đã gộp vào `tests/cases/`.
 
+## Chưa phát hành
+
+**Support bone** (`support.py`, khu *Sửa → Trọng số skin*).
+- *Tạo support bone*: 10 nhóm, tối đa 24 xương deform + 2 xương đo bàn chân, ẩn trong
+  collection `Support`. Xoắn chạy bằng driver swing-twist, nửa khớp bằng Copy Rotation 0.5.
+  Weight chia lại từ weight đang có và CHỈ trong vùng sát khớp. *Gỡ support bone* trả weight
+  về xương chi.
+- Ba NPC Foodtruck (weight nền giữ nguyên): bán kính cẳng tay nhỏ nhất khi xoắn 90° 71–72% ->
+  95%, xoắn 140° 36–38% -> 87%. Độ gãy lưới trung bình khi gập khuỷu 110°: Normal 8,1 -> 5,3°,
+  Female 8,6 -> 5,7°, Fat 8,0 -> 7,3°. Đổi lại mặt ngoài khuỷu / gối giãn nhiều hơn (Normal
+  khuỷu 110°: ×1,27 -> ×1,67).
+- Bind lại và *Sửa weight* gỡ rồi chia lại support bone, không tính chúng như xương thường.
+  Dời khớp bằng bộ ref thì support bone đi theo.
+
+**Pole tay theo `Root`** (`generate.py`) thay vì con của `ArmIK`: xoay `ArmIK` 90° cẳng tay lật
+0°. Chỉ áp dụng cho rig dựng mới. Pole chân vẫn theo `LegIK`.
+
+**Khám rig** báo thêm:
+- `GAP_LECH`: hông - gối - cổ chân (vai - khuỷu - cổ tay) không nằm trong mặt phẳng của pole.
+  `POLE_SAI` không bắt được lỗi này vì pole_angle đã bù, ở rest khớp tuyệt đối; gập xuống mới
+  thấy gối lệch 43,5°.
+- `CHI_CONG`: gập khớp 80° mà thân xương bị cong quá 5% chiều dài (cảnh báo từ 10%). Tính thẳng
+  từ weight, không đụng pose. Bắt được cổ tay làm cẳng tay cong 26,6 và 31,2 mm mà chỉ số
+  "độ gãy" chấm là tốt.
+- `SUP_CHUOI`, `SUP_DRIVER`: support bone mang nhãn chuỗi phụ, driver hỏng.
+
+**Support bone không bị coi là chuỗi phụ** (`refsync.py`, `unityexport.py`, `weightfence.py`):
+trước đây dựng ref từ rig rồi áp lại là chúng bị gắn `srp_chain` và lọt vào FBX *Chỉ xương
+Humanoid*. File đã dính nhãn cũng xuất đúng.
+
+Test mới `support` 31 mục; cả bộ 35/35. Chưa thử trong Unity.
+
 ## 1.42.0 — 2026-11-27
 
 **Chế độ đặt marker: G và khoá trục, pie Snap, chọn nhiều khớp** (`markers.py`).
